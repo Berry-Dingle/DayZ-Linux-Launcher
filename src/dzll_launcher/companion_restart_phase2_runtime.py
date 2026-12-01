@@ -1148,6 +1148,17 @@ class Phase2RestartRuntime:
         score = server.score if server is not None else None
         return presentation_period_candidate(score, period_seconds=period_seconds)
 
+    def retained_restart_events(self, server_key: str) -> tuple[PhysicalRestartEvent, ...]:
+        """Read-only: the retained finalized events of ``server_key``.
+
+        For the restart-seed display layer only (outside learning).  Returns
+        an immutable snapshot of the bounded ring; never creates a server or
+        changes any state.  Empty while loading or for an unknown server.
+        """
+
+        server = self._servers.get(str(server_key))
+        return tuple(server.events) if server is not None else ()
+
     def mark_fired(self, server_key: str, key: SuppressionKey, *, now: float) -> bool:
         server = self._server(server_key)
         if key in server.fired_keys:

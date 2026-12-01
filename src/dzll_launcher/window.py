@@ -100,11 +100,21 @@ from .launcher_user_config import set_launcher_shutdown_mode
 from .db import fetch_db_overwrite_local, read_restart_seed_snapshot, read_servers_from_db
 from .restart_seed import EMPTY_SNAPSHOT as EMPTY_RESTART_SEED_SNAPSHOT
 from .restart_seed import (
+    SEED_WARNING_LEAD_SECONDS,
+    SEED_WARNING_TOLERANCE_SECONDS,
     SeedMissWatcher,
+    confirm_seed,
+    confirmed_seed_summary,
+    last_aligned_restart,
+    sc_phase_from_summary,
     sc_summary_is_learning,
+    seed_aligned,
     seed_contradicted_by_restart,
     seed_summary,
     seed_warning_occurrence,
+    time_change_indicated,
+    time_change_pending_summary,
+    with_phase,
 )
 from .companion_restart_phase2_scoring import event_learning_eligible
 from .startup_perf import log_startup_phase
@@ -3249,18 +3259,56 @@ class DZLLWindow(Gtk.ApplicationWindow):
             + (f" at {int(at)}" if at is not None else "")
         )
 
+    # Layer modes kept in ``_server_companion_seed_layer`` as (key, seed, mode);
+    # the seed carries the phase the layer times its countdown and warnings by.
+    SEED_LAYER_WARNING_MODES = frozenset({"reported", "confirmed", "time_change_confirmed"})
+    SEED_LAYER_TIME_CHANGE_MODES = frozenset({"time_change_pending", "time_change_confirmed"})
+    SC_ESTABLISHED_PRESENTATIONS = frozenset({"confirmed_cycle", "confirmed_new_cycle", "likely_cycle"})
+
+    def _server_companion_retained_events(self, key) -> tuple:
+        """SC's retained finalized events for ``key`` (read-only), or ()."""
+
+        runtime = getattr(self, "_companion_restart_phase2", None)
+        reader = getattr(runtime, "retained_restart_events", None)
+        if not key or not callable(reader):
+            return ()
+        try:
+            return tuple(reader(key))
+        except Exception:
+            return ()
+
     def _apply_restart_seed_layer(self, key, summary, *, confirmed_offline: bool = False):
-        """Show the Reported Cycle layer while Server Companion is still learning."""
+        """The restart-seed layer over Server Companion's summary.
+
+        While SC is learning: "Reported Cycle / Unverified", or a confirmed
+        cycle at 85 % / 95 % once SC's own eligible offline restarts match the
+        seed (step 3).  Over an established SC cycle: SC's summary (with the
+        confirmed confidence when they agree and it is higher), or "Possible
+        Time Change" / the confirmed new time when the builder saw the
+        server move (D8).  Never changes SC's learning or persisted state.
+        """
 
         try:
             now = time.time()
             seed = DZLLWindow._server_companion_active_seed(self, key, now)
-            if seed is None or not sc_summary_is_learning(summary):
+            if seed is None:
                 self._server_companion_seed_layer = None
                 return summary
-            layered = seed_summary(seed, now, confirmed_offline=confirmed_offline)
-            self._server_companion_seed_layer = (key, seed)
-            return layered
+            events = DZLLWindow._server_companion_retained_events(self, key)
+            if sc_summary_is_learning(summary):
+                confirmation = confirm_seed(seed, events, now)
+                if confirmation.confirmed:
+                    timed = with_phase(seed, confirmation.observed_phase_seconds)
+                    self._server_companion_seed_layer = (key, timed, "confirmed")
+                    return confirmed_seed_summary(
+                        timed, confirmation, now, confirmed_offline=confirmed_offline
+                    )
+                self._server_companion_seed_layer = (key, seed, "reported")
+                return seed_summary(seed, now, confirmed_offline=confirmed_offline)
+            self._server_companion_seed_layer = None
+            return DZLLWindow._restart_seed_over_established(
+                self, key, seed, summary, events, now, confirmed_offline=confirmed_offline
+            )
         except Exception:
             # The layer is optional: never let it replace or hide Server
             # Companion's own summary.
@@ -3270,6 +3318,70 @@ class DZLLWindow(Gtk.ApplicationWindow):
             except Exception:
                 pass
             return summary
+
+    def _restart_seed_over_established(
+        self, key, seed, summary, events, now: float, *, confirmed_offline: bool = False
+    ):
+        """Seed input while SC presents a cycle of its own (R3, D8)."""
+
+        period = summary.get("cycle_period_seconds")
+        if not seed.sc_supported or period != seed.period_seconds:
+            return summary
+        presentation = summary.get("presentation_key")
+        if presentation == "possible_time_change":
+            # SC already withholds for a time shift; the seed may confirm the
+            # new time sooner when the builder also saw the move.
+            if seed.changed_at is None:
+                return summary
+            confirmation = confirm_seed(seed, events, now)
+            if not confirmation.confirmed:
+                return summary
+            timed = with_phase(seed, confirmation.observed_phase_seconds)
+            self._server_companion_seed_layer = (key, timed, "time_change_confirmed")
+            return confirmed_seed_summary(timed, confirmation, now, confirmed_offline=confirmed_offline)
+        if presentation not in DZLLWindow.SC_ESTABLISHED_PRESENTATIONS:
+            return summary
+        sc_phase = sc_phase_from_summary(summary, period)
+        if sc_phase is None:
+            return summary
+        if seed_aligned(seed, sc_phase):
+            # R3: SC agrees with the seed; never show a lower confidence than
+            # the layer had already shown (display only).
+            confirmation = confirm_seed(seed, events, now)
+            layered_percent = int(round(confirmation.confidence * 100))
+            try:
+                shown = int(summary.get("confidence_percent") or 0)
+            except (TypeError, ValueError):
+                shown = 0
+            if confirmation.confirmed and layered_percent > shown:
+                return {**summary, "confidence_percent": layered_percent}
+            return summary
+        last_aligned = last_aligned_restart(events, period, sc_phase)
+        if not time_change_indicated(
+            seed, sc_period=period, sc_phase=sc_phase, sc_last_aligned_at=last_aligned
+        ):
+            return summary
+        confirmation = confirm_seed(seed, events, now)
+        if confirmation.confirmed:
+            timed = with_phase(seed, confirmation.observed_phase_seconds)
+            self._server_companion_seed_layer = (key, timed, "time_change_confirmed")
+            return confirmed_seed_summary(timed, confirmation, now, confirmed_offline=confirmed_offline)
+        self._server_companion_seed_layer = (key, seed, "time_change_pending")
+        return time_change_pending_summary(summary)
+
+    def _restart_seed_blocks_sc_warning(self, key, now: float) -> bool:
+        """Whether SC's scheduled warning must not play now (R4, R5)."""
+
+        layer = getattr(self, "_server_companion_seed_layer", None)
+        if layer and layer[0] == key and layer[2] in DZLLWindow.SEED_LAYER_TIME_CHANGE_MODES:
+            # R5: SC still predicts the old time; the server has moved.
+            return True
+        horizon = SEED_WARNING_LEAD_SECONDS + 2 * SEED_WARNING_TOLERANCE_SECONDS
+        for fired_key, occurrence in tuple(getattr(self, "_restart_seed_fired_warnings", None) or ()):
+            # R4: the layer already warned for this restart (hand-over).
+            if fired_key == key and 0 <= occurrence - now <= horizon:
+                return True
+        return False
 
     def _observe_restart_seed_poll(self, key, at: float, healthy: bool) -> None:
         """Feed one applied poll result to the seed's miss watcher (D5)."""
@@ -3318,24 +3430,28 @@ class DZLLWindow(Gtk.ApplicationWindow):
             DZLLWindow._suppress_restart_seed(self, key, "off_grid_restart_observed", restart_at)
 
     def _maybe_play_restart_seed_warning(self, snapshot) -> None:
-        """Warn before a reported restart while the seed layer is shown (D5).
+        """Warn before a reported or confirmed restart shown by the layer (D5).
 
         Runtime-only suppression: never touches Server Companion's persisted
-        alert records.  Server Companion's own warning cannot be eligible at
-        the same time, because the layer is shown only while it is learning.
+        alert records.  SC's own warning is not eligible while SC is learning,
+        and ``_restart_seed_blocks_sc_warning`` covers the time-change and
+        hand-over cases.
         """
 
         layer = getattr(self, "_server_companion_seed_layer", None)
         key = self._server_companion_restart_learning_key()
         if not layer or not key or layer[0] != key:
             return
+        if layer[2] not in DZLLWindow.SEED_LAYER_WARNING_MODES:
+            return
         if not bool(getattr(self, "_server_companion_restart_alert_enabled", False)):
             return
         if not bool((snapshot or {}).get("online", False)):
             return
         now = time.time()
-        seed = DZLLWindow._server_companion_active_seed(self, key, now)
-        if seed is None or seed != layer[1]:
+        active = DZLLWindow._server_companion_active_seed(self, key, now)
+        seed = layer[1]
+        if active is None or active.period_seconds != seed.period_seconds:
             return
         occurrence = seed_warning_occurrence(seed, now)
         if occurrence is None:
@@ -5045,6 +5161,11 @@ class DZLLWindow(Gtk.ApplicationWindow):
         key = self._server_companion_restart_learning_key()
         if not key:
             self._debug_server_companion_alert("restart-warning skipped: no restart-learning key")
+            return
+        if DZLLWindow._restart_seed_blocks_sc_warning(self, key, time.time()):
+            self._debug_server_companion_alert(
+                "restart-warning skipped: restart-seed layer owns this restart"
+            )
             return
         try:
             decision = self._companion_restart_phase2.decision(

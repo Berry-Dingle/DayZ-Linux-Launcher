@@ -525,3 +525,211 @@ class SeedMissWatcher:
             self._target = self._next_target(at)
             return missed
         return None
+
+
+# ---------------------------------------------------------------------------
+# Confirmation and time changes (a layer outside Server Companion's
+# learning)
+# ---------------------------------------------------------------------------
+
+# Same span as the builder's evidence window.
+SEED_CONFIRMATION_WINDOW_SECONDS = 7 * DAY
+SEED_CONFIRMED_ONE = 0.85
+SEED_CONFIRMED_TWO = 0.95
+SEED_CONFIRMED_PRESENTATION_KEY = "reported_cycle_confirmed"
+SEED_TIME_CHANGE_PRESENTATION_KEY = "possible_time_change"
+SEED_CONFIRMED_TOOLTIP = (
+    "Confirmed by an on-time restart\n"
+    "seen by Server Companion,\n"
+    "using DZLL server data."
+)
+SEED_TIME_CHANGE_TOOLTIP = (
+    "DZLL server data shows this server\n"
+    "moved its restart times.\n"
+    "The countdown returns once a restart\n"
+    "is seen at the new time."
+)
+
+
+def _confirmed_tooltip(count: int) -> str:
+    restarts = "restart" if count == 1 else "restarts"
+    return (
+        f"Server Companion saw {count} on-time {restarts}\n"
+        "matching DZLL server data."
+    )
+
+
+@dataclass(frozen=True)
+class SeedConfirmation:
+    aligned_count: int
+    off_grid_count: int
+    confirmed: bool
+    confidence: float
+    observed_phase_seconds: float | None
+
+
+def _offline_eligible_restart(event) -> float | None:
+    """The restart time of an eligible offline restart, else None."""
+
+    from .companion_restart_phase2_detection import EventOutcome
+    from .companion_restart_phase2_scoring import event_learning_eligible
+
+    if getattr(event, "outcome", None) not in {
+        EventOutcome.CORROBORATED_OFFLINE_RESTART,
+        EventOutcome.CONFIRMED_OFFLINE_RESTART,
+    }:
+        return None
+    try:
+        if not event_learning_eligible(event):
+            return None
+    except Exception:
+        return None
+    at = getattr(event, "canonical_phase_at", None)
+    if isinstance(at, bool) or not isinstance(at, (int, float)) or not math.isfinite(at):
+        return None
+    return float(at)
+
+
+def _signed_offset(at: float, phase: float, period: int) -> float:
+    delta = (at - phase) % period
+    return delta - period if delta > period / 2 else delta
+
+
+def confirm_seed(seed: RestartSeed, events, now: float) -> SeedConfirmation:
+    """Count Server Companion's restarts that confirm or contradict the seed.
+
+    Only eligible offline restarts (corroborated or confirmed, complete
+    observation, no lifecycle interruption) in the last 7 days count, and
+    only after ``restart_changed_at`` when the builder saw a schedule change.
+    Confirmed when at least one distinct occurrence is on the grid and the
+    off-grid restarts are fewer than the on-time ones (R2).  The observed
+    phase is the seed phase moved by the mean offset of the on-time restarts.
+    """
+
+    lower = now - SEED_CONFIRMATION_WINDOW_SECONDS
+    if seed.changed_at is not None:
+        lower = max(lower, seed.changed_at)
+    period = seed.period_seconds
+    aligned: dict[int, float] = {}
+    off_grid = 0
+    seen: set[str] = set()
+    for event in events:
+        event_id = getattr(event, "event_id", None)
+        if event_id is not None:
+            if event_id in seen:
+                continue
+            seen.add(event_id)
+        at = _offline_eligible_restart(event)
+        if at is None or not lower <= at <= now + SEED_CLOCK_SKEW_SECONDS:
+            continue
+        if seed_aligned(seed, at):
+            occurrence = round((at - seed.phase_seconds) / period)
+            aligned.setdefault(occurrence, _signed_offset(at, seed.phase_seconds, period))
+        else:
+            off_grid += 1
+    count = len(aligned)
+    confirmed = bool(seed.sc_supported and count >= 1 and off_grid < count)
+    observed = None
+    if count:
+        observed = (seed.phase_seconds + sum(aligned.values()) / count) % period
+    return SeedConfirmation(
+        aligned_count=count,
+        off_grid_count=off_grid,
+        confirmed=confirmed,
+        confidence=(
+            (SEED_CONFIRMED_TWO if count >= 2 else SEED_CONFIRMED_ONE) if confirmed else 0.0
+        ),
+        observed_phase_seconds=observed,
+    )
+
+
+def with_phase(seed: RestartSeed, phase_seconds: float) -> RestartSeed:
+    from dataclasses import replace
+
+    return replace(seed, phase_seconds=float(phase_seconds) % seed.period_seconds)
+
+
+def confirmed_seed_summary(
+    seed: RestartSeed,
+    confirmation: SeedConfirmation,
+    now: float,
+    *,
+    confirmed_offline: bool = False,
+) -> dict:
+    """The panel summary once Server Companion has confirmed the seed.
+
+    ``seed`` should already carry the observed phase (``with_phase``).
+    """
+
+    summary = seed_summary(seed, now, confirmed_offline=confirmed_offline)
+    for name in ("confidence_text", "confidence_severity"):
+        summary.pop(name, None)
+    summary.update(
+        presentation_key=SEED_CONFIRMED_PRESENTATION_KEY,
+        cycle_label="Restart Cycle:",
+        cycle_tooltip=SEED_CONFIRMED_TOOLTIP,
+        confidence_label="Cycle Confidence:",
+        confidence_percent=int(round(confirmation.confidence * 100)),
+        confidence_tooltip=_confirmed_tooltip(confirmation.aligned_count),
+        restart_seed_confirmed=True,
+    )
+    return summary
+
+
+def time_change_pending_summary(sc_summary: Mapping[str, object]) -> dict:
+    """"Possible Time Change" over an established Server Companion cycle (D8).
+
+    Keeps SC's cycle confidence; withholds the countdown and next time.
+    """
+
+    return {
+        "presentation_key": SEED_TIME_CHANGE_PRESENTATION_KEY,
+        "cycle_text": "Possible Time Change",
+        "cycle_tooltip": SEED_TIME_CHANGE_TOOLTIP,
+        "confidence_percent": sc_summary.get("confidence_percent", 0),
+        "confidence_label": "Cycle Confidence:",
+        "confidence_visible": bool(sc_summary.get("confidence_visible", True)),
+        "next_visible": False,
+        "countdown_visible": False,
+        "prediction_usable": False,
+        "restart_seed": True,
+    }
+
+
+def sc_phase_from_summary(summary: Mapping[str, object], period: int) -> float | None:
+    """Server Companion's predicted phase, from its next restart time."""
+
+    nxt = _number(summary.get("next_restart_at"))
+    return None if nxt is None else nxt % period
+
+
+def last_aligned_restart(events, period: int, phase: float) -> float | None:
+    """The latest eligible offline restart on a (period, phase) grid."""
+
+    tolerance = seed_phase_tolerance(period)
+    latest = None
+    for event in events:
+        at = _offline_eligible_restart(event)
+        if at is None or _circular_distance(at, phase, period) > tolerance:
+            continue
+        latest = at if latest is None else max(latest, at)
+    return latest
+
+
+def time_change_indicated(
+    seed: RestartSeed, *, sc_period: int, sc_phase: float, sc_last_aligned_at: float | None
+) -> bool:
+    """D8: the builder saw this server move away from SC's phase, after SC's
+    last on-time restart, keeping the same cycle."""
+
+    if not seed.sc_supported or seed.period_seconds != sc_period:
+        return False
+    tolerance = seed_phase_tolerance(sc_period)
+    if _circular_distance(seed.phase_seconds, sc_phase, sc_period) <= tolerance:
+        return False
+    previous = seed.previous_phase_seconds
+    if previous is None or _circular_distance(previous, sc_phase, sc_period) > tolerance:
+        return False
+    if seed.changed_at is None:
+        return False
+    return sc_last_aligned_at is None or seed.changed_at > sc_last_aligned_at
