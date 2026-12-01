@@ -1,0 +1,349 @@
+"""Restart-schedule seeds from the server database (pure, no GTK).
+
+The DZLL-UC builder publishes, per server, the restart schedule it observed
+over a 7-day window of 60 s A2S readings.  A *seed* is that schedule once it
+has passed the quality gate below.
+
+A seed is a prior, never evidence: nothing here may be fed into Server
+Companion's physical events, intervals, coverage, expected windows, scoring
+or learned state.  Seeds are runtime-only and never persisted.
+
+Split of responsibilities:
+
+* ``seed_from_row`` applies the row-level gate, which does not depend on the
+  time of use (status, basis, parse, grid consistency, observations, misses,
+  unscheduled share, recency relative to the restart job run).
+* ``RestartSeedSnapshot.seed_for`` applies freshness at the time of use
+  (``built_at`` and ``restart_computed_at`` ages), so a long-running session
+  stops using seeds from a DB that has become stale.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Mapping
+
+from .companion_restart_phase2_scoring import CANDIDATE_PERIODS
+from .server_endpoint import ServerEndpointValidationError, normalize_server_endpoint
+
+HOUR = 3600
+DAY = 24 * HOUR
+
+SUPPORTED_RESTART_SCHEMA_VERSIONS = frozenset({"1"})
+# Cycles the builder can publish.  Only CANDIDATE_PERIODS can ever confirm a
+# Server Companion cycle; 5 h and 24 h seeds are display-only (D7 / scope).
+KNOWN_SEED_PERIODS = frozenset(set(CANDIDATE_PERIODS) | {5 * HOUR, DAY})
+
+SEED_DB_MAX_AGE_SECONDS = 36 * HOUR
+SEED_RESTART_STATS_MAX_AGE_SECONDS = 24 * HOUR
+# A timestamp this far in the future is treated as clock skew, not data.
+SEED_CLOCK_SKEW_SECONDS = 5 * 60
+SEED_MIN_OBSERVATIONS = 6
+SEED_MAX_MISS_SHARE = 0.10
+# Unscheduled restarts must be strictly fewer than this share of observations.
+SEED_MAX_UNSCHEDULED_SHARE = 0.5
+SEED_LAST_OBSERVED_WINDOW_SECONDS = DAY
+SEED_LONG_CYCLE_SECONDS = 12 * HOUR
+# Published times are rounded to the minute; the builder's next occurrence
+# is to the second.  Both must sit on the phase grid within this distance.
+SEED_GRID_CHECK_TOLERANCE_SECONDS = 90
+
+RESTART_SEED_COLUMNS = (
+    "restart_status",
+    "restart_basis",
+    "restart_cycle_s",
+    "restart_phase_s",
+    "restart_times",
+    "restart_downtime_s",
+    "next_restart_at",
+    "restart_observations",
+    "restart_misses",
+    "restart_unscheduled",
+    "restart_last_observed_at",
+    "restart_jitter_s",
+    "restart_schedule_since",
+    "restart_previous_times",
+    "restart_changed_at",
+)
+
+
+@dataclass(frozen=True)
+class RestartSeedMetadata:
+    built_at: float | None = None
+    restart_computed_at: float | None = None
+    restart_schema_version: str | None = None
+
+    @property
+    def schema_supported(self) -> bool:
+        return self.restart_schema_version in SUPPORTED_RESTART_SCHEMA_VERSIONS
+
+
+@dataclass(frozen=True)
+class RestartSeed:
+    server_key: str
+    period_seconds: int
+    phase_seconds: float
+    downtime_seconds: int | None
+    observations: int
+    misses: int
+    unscheduled: int
+    last_observed_at: float
+    jitter_seconds: float | None
+    schedule_since: float | None
+    previous_phase_seconds: float | None
+    changed_at: float | None
+
+    @property
+    def sc_supported(self) -> bool:
+        """True when Server Companion can hold this cycle (confirmation and
+        time-change handling); otherwise the seed is display-only."""
+
+        return self.period_seconds in CANDIDATE_PERIODS
+
+    def next_occurrence_after(self, at: float) -> float:
+        """The first scheduled restart strictly after ``at`` (UTC epoch grid)."""
+
+        period = self.period_seconds
+        offset = (at - self.phase_seconds) % period
+        return at - offset + period
+
+
+@dataclass(frozen=True)
+class RestartSeedSnapshot:
+    metadata: RestartSeedMetadata = field(default_factory=RestartSeedMetadata)
+    seeds: Mapping[str, RestartSeed] = field(default_factory=dict)
+    # Row-level rejection reasons for confident rows, for diagnostics only.
+    rejected: Mapping[str, int] = field(default_factory=dict)
+
+    def fresh(self, now: float) -> bool:
+        meta = self.metadata
+        return (
+            meta.schema_supported
+            and _age_ok(meta.built_at, now, SEED_DB_MAX_AGE_SECONDS)
+            and _age_ok(meta.restart_computed_at, now, SEED_RESTART_STATS_MAX_AGE_SECONDS)
+        )
+
+    def seed_for(self, server_key: str | None, now: float) -> RestartSeed | None:
+        """The usable seed for ``server_key`` at ``now``, or None."""
+
+        if not server_key or not self.fresh(now):
+            return None
+        return self.seeds.get(server_key)
+
+
+EMPTY_SNAPSHOT = RestartSeedSnapshot()
+
+
+def _age_ok(value: float | None, now: float, max_age: float) -> bool:
+    if value is None:
+        return False
+    age = now - value
+    return -SEED_CLOCK_SKEW_SECONDS <= age <= max_age
+
+
+def parse_iso_timestamp(value) -> float | None:
+    """A timezone-aware ISO 8601 string as epoch seconds, else None."""
+
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.strip())
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return None
+    return parsed.timestamp()
+
+
+def metadata_from_mapping(values: Mapping[str, object]) -> RestartSeedMetadata:
+    version = values.get("restart_schema_version")
+    return RestartSeedMetadata(
+        built_at=parse_iso_timestamp(values.get("built_at")),
+        restart_computed_at=parse_iso_timestamp(values.get("restart_computed_at")),
+        restart_schema_version=str(version).strip() if version is not None else None,
+    )
+
+
+def _int(value) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float) and math.isfinite(value) and value.is_integer():
+        return int(value)
+    return None
+
+
+def _number(value) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    return number if math.isfinite(number) else None
+
+
+def _circular_distance(a: float, b: float, period: float) -> float:
+    delta = (a - b) % period
+    return min(delta, period - delta)
+
+
+def parse_clock_times(value) -> list[int] | None:
+    """``"HH:MM,HH:MM"`` as seconds after UTC midnight, or None if malformed."""
+
+    if not isinstance(value, str) or not value.strip():
+        return None
+    out = []
+    for part in value.split(","):
+        pieces = part.strip().split(":")
+        if len(pieces) != 2 or not all(p.isdigit() and len(p) == 2 for p in pieces):
+            return None
+        hours, minutes = int(pieces[0]), int(pieces[1])
+        if hours > 23 or minutes > 59:
+            return None
+        out.append(hours * HOUR + minutes * 60)
+    return out
+
+
+def _daily_grid_matches(times: list[int], period: int, phase: float) -> bool:
+    """Every listed time, and only those, lies on the period grid."""
+
+    count = DAY // period
+    if len(times) != count or len(set(times)) != count:
+        return False
+    return all(
+        _circular_distance(t, phase, period) <= SEED_GRID_CHECK_TOLERANCE_SECONDS
+        for t in times
+    )
+
+
+def _grid_phase(times: list[int] | None, period: int) -> float | None:
+    """The phase of a uniform daily grid at ``period``, or None."""
+
+    if times is None or DAY % period != 0 or len(times) != DAY // period:
+        return None
+    ordered = sorted(times)
+    gaps = [
+        (ordered[(i + 1) % len(ordered)] - ordered[i]) % DAY or DAY
+        for i in range(len(ordered))
+    ]
+    if any(abs(gap - period) > SEED_GRID_CHECK_TOLERANCE_SECONDS for gap in gaps):
+        return None
+    return float(ordered[0] % period)
+
+
+def _server_key(row: Mapping[str, object]) -> str | None:
+    try:
+        ip, gport, _qport = normalize_server_endpoint(
+            row.get("ip"), row.get("gport"), row.get("qport"),
+            allow_missing_query_port=True,
+        )
+    except (ServerEndpointValidationError, AttributeError):
+        return None
+    return f"{ip}:{gport}"
+
+
+def seed_from_row(
+    row: Mapping[str, object], metadata: RestartSeedMetadata
+) -> tuple[RestartSeed | None, str]:
+    """Apply the row-level gate.  Returns ``(seed, "ok")`` or ``(None, reason)``."""
+
+    if row.get("restart_status") != "confident":
+        return None, "not_confident"
+    if row.get("restart_basis") != "offline":
+        return None, "not_offline_basis"
+    key = _server_key(row)
+    if key is None:
+        return None, "bad_endpoint"
+
+    period = _int(row.get("restart_cycle_s"))
+    if period is None or period not in KNOWN_SEED_PERIODS:
+        return None, "bad_cycle"
+    phase = _number(row.get("restart_phase_s"))
+    if phase is None or not 0 <= phase < period:
+        return None, "bad_phase"
+    next_at = _number(row.get("next_restart_at"))
+    if next_at is None or _circular_distance(next_at, phase, period) > SEED_GRID_CHECK_TOLERANCE_SECONDS:
+        return None, "grid_inconsistent"
+    times = parse_clock_times(row.get("restart_times"))
+    if times is None:
+        return None, "bad_times"
+    if DAY % period == 0 and not _daily_grid_matches(times, period, phase):
+        return None, "grid_inconsistent"
+
+    observations = _int(row.get("restart_observations"))
+    misses = _int(row.get("restart_misses"))
+    unscheduled = _int(row.get("restart_unscheduled"))
+    last_observed = _number(row.get("restart_last_observed_at"))
+    if None in (observations, misses, unscheduled, last_observed) or min(
+        observations, misses, unscheduled
+    ) < 0:
+        return None, "missing_quality"
+    if observations < SEED_MIN_OBSERVATIONS:
+        return None, "too_few_observations"
+    if misses > SEED_MAX_MISS_SHARE * (observations + misses):
+        return None, "too_many_misses"
+    if unscheduled >= SEED_MAX_UNSCHEDULED_SHARE * observations:
+        return None, "too_many_unscheduled"
+
+    computed_at = metadata.restart_computed_at
+    if computed_at is None:
+        return None, "no_restart_computed_at"
+    window = (
+        2 * period if period >= SEED_LONG_CYCLE_SECONDS else SEED_LAST_OBSERVED_WINDOW_SECONDS
+    )
+    if not -SEED_CLOCK_SKEW_SECONDS <= computed_at - last_observed <= window:
+        return None, "not_recently_observed"
+
+    downtime = _int(row.get("restart_downtime_s"))
+    jitter = _number(row.get("restart_jitter_s"))
+    since = _number(row.get("restart_schedule_since"))
+    changed = _number(row.get("restart_changed_at"))
+    previous_phase = _grid_phase(parse_clock_times(row.get("restart_previous_times")), period)
+    return (
+        RestartSeed(
+            server_key=key,
+            period_seconds=period,
+            phase_seconds=float(phase),
+            downtime_seconds=downtime if downtime is not None and downtime >= 0 else None,
+            observations=observations,
+            misses=misses,
+            unscheduled=unscheduled,
+            last_observed_at=last_observed,
+            jitter_seconds=jitter if jitter is not None and jitter >= 0 else None,
+            schedule_since=since,
+            previous_phase_seconds=previous_phase,
+            changed_at=changed,
+        ),
+        "ok",
+    )
+
+
+def build_snapshot(
+    rows, metadata: RestartSeedMetadata
+) -> RestartSeedSnapshot:
+    """Seeds for every row that passes the row-level gate.
+
+    An unsupported ``restart_schema_version`` yields no seeds at all (fail
+    closed), because the meaning of the columns may have changed.
+    """
+
+    if not metadata.schema_supported:
+        return RestartSeedSnapshot(metadata=metadata, rejected={"unsupported_schema": 1})
+    seeds: dict[str, RestartSeed] = {}
+    rejected: dict[str, int] = {}
+    duplicates: set[str] = set()
+    for row in rows:
+        seed, reason = seed_from_row(row, metadata)
+        if seed is None:
+            rejected[reason] = rejected.get(reason, 0) + 1
+            continue
+        key = seed.server_key
+        if key in duplicates or key in seeds:
+            # Two rows for one endpoint are ambiguous: use neither.
+            rejected["duplicate_endpoint"] = rejected.get("duplicate_endpoint", 0) + 1
+            seeds.pop(key, None)
+            duplicates.add(key)
+            continue
+        seeds[key] = seed
+    return RestartSeedSnapshot(metadata=metadata, seeds=seeds, rejected=rejected)

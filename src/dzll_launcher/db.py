@@ -7,6 +7,13 @@ import urllib.request
 from pathlib import Path
 
 from .config import APP_VERSION, DB_URL, DB_LOCAL_DIR, DB_LOCAL_PATH
+from .restart_seed import (
+    EMPTY_SNAPSHOT,
+    RESTART_SEED_COLUMNS,
+    RestartSeedSnapshot,
+    build_snapshot,
+    metadata_from_mapping,
+)
 
 DB_USER_AGENT = f"DZLL/{str(APP_VERSION or '0.2').lstrip('v')} (+https://github.com/Berry-Dingle/DayZ-Linux-Launcher)"
 DB_FETCH_ATTEMPTS = 3
@@ -152,6 +159,51 @@ def read_servers_from_db() -> list:
     except Exception as e:
         print(f"[DB] Read failed: {e}")
         return []
+    finally:
+        if con is not None:
+            con.close()
+
+
+def read_restart_seed_snapshot() -> RestartSeedSnapshot:
+    """Restart-schedule seeds from the local DB copy (optional producer data).
+
+    Separate from ``read_servers_from_db`` so the browser row path is
+    untouched. A DB without the ``metadata`` table or any restart column
+    (older producers) yields an empty snapshot, which means no seeds and
+    exactly the previous behaviour.
+    """
+    if not os.path.exists(DB_LOCAL_PATH):
+        return EMPTY_SNAPSHOT
+    con = None
+    try:
+        db_path = Path(DB_LOCAL_PATH).expanduser().resolve()
+        con = sqlite3.connect(f"{db_path.as_uri()}?mode=ro", uri=True)
+        con.row_factory = sqlite3.Row
+        cur = con.cursor()
+        cur.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='metadata'")
+        if cur.fetchone() is None:
+            return EMPTY_SNAPSHOT
+        metadata = metadata_from_mapping(
+            {str(r[0]): r[1] for r in cur.execute("SELECT key, value FROM metadata")}
+        )
+        cur.execute("PRAGMA table_info(servers)")
+        columns = {row[1] for row in cur.fetchall()}
+        if not set(RESTART_SEED_COLUMNS) <= columns:
+            return RestartSeedSnapshot(metadata=metadata)
+        selected = ", ".join(("ip", "gport", "qport") + RESTART_SEED_COLUMNS)
+        cur.execute(
+            f"SELECT {selected} FROM servers WHERE restart_status = 'confident'"
+        )
+        snapshot = build_snapshot((dict(r) for r in cur.fetchall()), metadata)
+        rejected = ", ".join(f"{k}={v}" for k, v in sorted(snapshot.rejected.items()))
+        print(
+            f"[DB] Restart seeds: {len(snapshot.seeds)} usable"
+            + (f"; rejected {rejected}" if rejected else "")
+        )
+        return snapshot
+    except Exception as e:
+        print(f"[DB] Restart seed read failed: {e}")
+        return EMPTY_SNAPSHOT
     finally:
         if con is not None:
             con.close()

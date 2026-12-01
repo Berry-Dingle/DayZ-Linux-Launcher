@@ -139,3 +139,6 @@ htmlcov/
 
 # Local release preparation (never commit)
 /.release-staging/
+
+# Local working changelog for the next release (source for release notes)
+/changelog.md

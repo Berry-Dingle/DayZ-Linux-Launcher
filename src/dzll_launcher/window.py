@@ -97,7 +97,8 @@ from .storage import (
     clamp_dead_cache_entries,
 )
 from .launcher_user_config import set_launcher_shutdown_mode
-from .db import fetch_db_overwrite_local, read_servers_from_db
+from .db import fetch_db_overwrite_local, read_restart_seed_snapshot, read_servers_from_db
+from .restart_seed import EMPTY_SNAPSHOT as EMPTY_RESTART_SEED_SNAPSHOT
 from .startup_perf import log_startup_phase
 from .live import query_server_live, is_valid_hhmm
 from .server_endpoint import (
@@ -581,6 +582,9 @@ class DZLLWindow(Gtk.ApplicationWindow):
         self._update_info = None
         self._update_card_dismissed = False
         self._server_db_update_inflight = False
+        # Restart-schedule seeds from the server DB (runtime only; see
+        # restart_seed.py). Replaced whole by the DB workers after each read.
+        self._restart_seed_snapshot = EMPTY_RESTART_SEED_SNAPSHOT
 
         # Sort defaults
         self.sort_key = "ping"
@@ -5321,6 +5325,7 @@ class DZLLWindow(Gtk.ApplicationWindow):
                     if PERF_LOG_ENABLED:
                         log_startup_phase(self._startup_perf_origin_ns, "db_worker_read_cached", read_start_ns,
                                           rows=len(rows))
+                    DZLLWindow._refresh_restart_seed_snapshot(self)
                     GLib.idle_add(finish_startup, rows, False, None)
                     return
 
@@ -5329,6 +5334,7 @@ class DZLLWindow(Gtk.ApplicationWindow):
                 if PERF_LOG_ENABLED:
                     log_startup_phase(self._startup_perf_origin_ns, "db_worker_read", read_start_ns,
                                       rows=len(rows))
+                DZLLWindow._refresh_restart_seed_snapshot(self)
 
                 GLib.idle_add(finish_startup, rows, ok, None)
             except Exception as e:
@@ -5343,6 +5349,18 @@ class DZLLWindow(Gtk.ApplicationWindow):
             self._server_db_update_inflight = False
             self._complete_startup_presentation()
         return False
+
+    def _refresh_restart_seed_snapshot(self) -> None:
+        """Re-read restart seeds after a DB read (DB worker thread).
+
+        The snapshot is immutable and replaced in one assignment, so GTK-side
+        readers always see a whole snapshot. A failure leaves the previous
+        snapshot in place and never affects the server list.
+        """
+        try:
+            self._restart_seed_snapshot = read_restart_seed_snapshot()
+        except Exception:
+            logger.exception("Restart seed snapshot refresh failed")
 
     def _manual_update_server_database(self):
         if getattr(self, "_server_db_update_inflight", False):
@@ -5392,6 +5410,7 @@ class DZLLWindow(Gtk.ApplicationWindow):
                     return
 
                 rows = read_servers_from_db()
+                DZLLWindow._refresh_restart_seed_snapshot(self)
 
                 GLib.idle_add(finish, rows, ok, None)
             except Exception as e:
