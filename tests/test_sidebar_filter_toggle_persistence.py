@@ -186,7 +186,7 @@ def test_reset_button_clears_persisted_filters(gtk_display, settings_path):
 
 def test_unchanged_state_does_not_rewrite_settings(gtk_display, settings_path, save_calls):
     host = _build({"filter_online_only": True})
-    host.cb_online_only.toggled()  # emits without a state change
+    host.cb_online_only.emit("toggled")  # emits without a state change
     assert save_calls == []
 
 

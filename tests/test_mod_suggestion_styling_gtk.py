@@ -64,9 +64,9 @@ def styled_suggestions(monkeypatch):
     if display is None:
         pytest.skip("usable GTK display is unavailable")
     theme = Gtk.CssProvider()
-    theme.load_from_data(HOSTILE_LIGHT_THEME, -1)
+    theme.load_from_bytes(GLib.Bytes.new(HOSTILE_LIGHT_THEME))
     app = Gtk.CssProvider()
-    app.load_from_data(APP_CSS, -1)
+    app.load_from_bytes(GLib.Bytes.new(APP_CSS))
     Gtk.StyleContext.add_provider_for_display(display, theme, Gtk.STYLE_PROVIDER_PRIORITY_SETTINGS)
     Gtk.StyleContext.add_provider_for_display(display, app, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 

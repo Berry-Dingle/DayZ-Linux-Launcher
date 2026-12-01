@@ -442,8 +442,11 @@ class ModSuggestionPopover:
         if vadjustment is None:
             return False
         try:
-            row_top = float(row.get_allocation().y)
-            row_bottom = row_top + float(row.get_allocated_height())
+            ok, bounds = row.compute_bounds(row.get_parent())
+            if not ok:
+                return False
+            row_top = float(bounds.get_y())
+            row_bottom = row_top + float(bounds.get_height())
             visible_top = float(vadjustment.get_value())
             visible_bottom = visible_top + float(vadjustment.get_page_size())
             upper = float(vadjustment.get_upper())

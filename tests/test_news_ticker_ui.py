@@ -37,7 +37,7 @@ def gtk_display():
 @pytest.fixture
 def app_css():
     provider = Gtk.CssProvider()
-    provider.load_from_data(get_app_css("#000", 220, "#999"), -1)
+    provider.load_from_bytes(GLib.Bytes.new(get_app_css("#000", 220, "#999")))
     display = Gdk.Display.get_default()
     Gtk.StyleContext.add_provider_for_display(display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
     yield

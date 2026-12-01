@@ -795,7 +795,7 @@ class DZLLWindow(Gtk.ApplicationWindow):
         )
 
         provider = Gtk.CssProvider()
-        provider.load_from_data(css)
+        provider.load_from_bytes(GLib.Bytes.new(css))
         Gtk.StyleContext.add_provider_for_display(
             self.get_display(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
         )
@@ -1924,8 +1924,8 @@ class DZLLWindow(Gtk.ApplicationWindow):
 
         toast_w, toast_h = self._browser_toast_size(toast)
         try:
-            overlay_w = int(overlay.get_allocated_width())
-            overlay_h = int(overlay.get_allocated_height())
+            overlay_w = int(overlay.get_width())
+            overlay_h = int(overlay.get_height())
         except Exception:
             overlay_w = 0
             overlay_h = 0

@@ -10,7 +10,8 @@ import time
 import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("GdkPixbuf", "2.0")
-from gi.repository import Gtk, Gio, Pango, GLib, Gdk, GdkPixbuf
+gi.require_version("Graphene", "1.0")
+from gi.repository import Gtk, Gio, Pango, GLib, Gdk, GdkPixbuf, Graphene
 
 from .config import (
     APP_VERSION,
@@ -39,6 +40,90 @@ MOD_CHIP_AREA_MARGIN_BOTTOM = 2
 MOD_CHIP_ROW_HEIGHT_ESTIMATE = 24
 MOD_CHIP_SCROLLBAR_HEIGHT_ALLOWANCE = 12
 SIDEBAR_DISCLAIMER_VERSION_SPACING = 8
+
+
+class SidebarLogo(Gtk.Widget):
+    """The sidebar logo at a fixed size, scaled to fit and centred.
+
+    Replaces a cairo draw function (``Gdk.cairo_set_source_pixbuf`` is
+    deprecated).  The source is downscaled once with GdkPixbuf's HYPER
+    filter to the exact device-pixel size and drawn 1:1, because GPU
+    mipmap scaling of the large source looked visibly softer.  The scaled
+    copy is rebuilt when the drawn size or display scale changes.
+    """
+
+    __gtype_name__ = "DzllSidebarLogo"
+
+    def __init__(self, texture: Gdk.Texture, width: int, height: int):
+        super().__init__()
+        self._texture = texture
+        self._width = int(width)
+        self._height = int(height)
+        self._scaled_key = None
+        self._scaled = None
+
+    def do_measure(self, orientation, for_size):
+        size = self._width if orientation == Gtk.Orientation.HORIZONTAL else self._height
+        return size, size, -1, -1
+
+    def _display_scale(self) -> float:
+        try:
+            surface = self.get_native().get_surface()
+            scale = float(surface.get_scale())
+            if scale > 0:
+                return scale
+        except Exception:
+            pass
+        return float(max(1, self.get_scale_factor()))
+
+    def _scaled_texture(self, pixel_width: int, pixel_height: int):
+        key = (pixel_width, pixel_height)
+        if self._scaled_key != key:
+            self._scaled_key = key
+            self._scaled = None
+            try:
+                downloader = Gdk.TextureDownloader.new(self._texture)
+                downloader.set_format(Gdk.MemoryFormat.R8G8B8A8)
+                pixels, stride = downloader.download_bytes()
+                source = GdkPixbuf.Pixbuf.new_from_bytes(
+                    pixels, GdkPixbuf.Colorspace.RGB, True, 8,
+                    self._texture.get_width(), self._texture.get_height(), stride,
+                )
+                small = source.scale_simple(
+                    pixel_width, pixel_height, GdkPixbuf.InterpType.HYPER
+                )
+                if small is not None:
+                    self._scaled = Gdk.MemoryTexture.new(
+                        pixel_width, pixel_height, Gdk.MemoryFormat.R8G8B8A8,
+                        GLib.Bytes.new(small.get_pixels()), small.get_rowstride(),
+                    )
+            except Exception as exc:
+                print(f"[UI] Could not scale sidebar logo: {exc}")
+        return self._scaled or self._texture
+
+    def do_snapshot(self, snapshot):
+        width = self.get_width()
+        height = self.get_height()
+        texture_width = self._texture.get_width()
+        texture_height = self._texture.get_height()
+        if texture_width <= 0 or texture_height <= 0 or width <= 0 or height <= 0:
+            return
+        fit = min(width / texture_width, height / texture_height)
+        draw_width = texture_width * fit
+        draw_height = texture_height * fit
+        scale = self._display_scale()
+        pixel_width = max(1, round(draw_width * scale))
+        pixel_height = max(1, round(draw_height * scale))
+        texture = self._scaled_texture(pixel_width, pixel_height)
+        # Whole device pixels for size and origin, so the 1:1 copy is not
+        # resampled again.
+        draw_width = pixel_width / scale
+        draw_height = pixel_height / scale
+        x = round((width - draw_width) / 2 * scale) / scale
+        y = round((height - draw_height) / 2 * scale) / scale
+        rect = Graphene.Rect()
+        rect.init(x, y, draw_width, draw_height)
+        snapshot.append_texture(texture, rect)
 
 # Top sidebar filter toggles: (window attribute, persisted settings key).
 SIDEBAR_FILTER_TOGGLE_SETTINGS = (
@@ -525,8 +610,13 @@ def build_search_area(window) -> Gtk.Widget:
         except Exception:
             parent_type = "<error>"
         try:
-            allocation = widget.get_allocation()
-            alloc_text = f"x={allocation.x} y={allocation.y} w={allocation.width} h={allocation.height}"
+            ok, bounds = widget.compute_bounds(widget.get_parent())
+            if not ok:
+                raise ValueError("bounds unavailable")
+            alloc_text = (
+                f"x={round(bounds.get_x())} y={round(bounds.get_y())} "
+                f"w={round(bounds.get_width())} h={round(bounds.get_height())}"
+            )
         except Exception:
             try:
                 alloc_text = f"w={widget.get_width()} h={widget.get_height()}"
@@ -1528,15 +1618,15 @@ def build_sidebar(window, include_toolbar: bool = True) -> Gtk.Widget:
     logo_bmc_has_child = False
 
     icon_path = os.path.join(IMAGES_DIR, "dzll-new-logo.png")
-    icon_pixbuf = None
+    icon_texture = None
     if os.path.exists(icon_path):
         try:
-            icon_pixbuf = GdkPixbuf.Pixbuf.new_from_file(icon_path)
+            icon_texture = Gdk.Texture.new_from_filename(icon_path)
         except (GLib.Error, OSError) as exc:
             print(f"[UI] Could not load optional sidebar logo: {exc}")
-    if icon_pixbuf is not None:
+    if icon_texture is not None:
         try:
-            logo_height = max(1, round(SIDEBAR_LOGO_WIDTH * icon_pixbuf.get_height() / icon_pixbuf.get_width()))
+            logo_height = max(1, round(SIDEBAR_LOGO_WIDTH * icon_texture.get_height() / icon_texture.get_width()))
         except Exception:
             logo_height = SIDEBAR_LOGO_WIDTH
 
@@ -1547,27 +1637,7 @@ def build_sidebar(window, include_toolbar: bool = True) -> Gtk.Widget:
         logo_box.set_halign(Gtk.Align.CENTER)
         logo_box.set_valign(Gtk.Align.CENTER)
 
-        def draw_sidebar_icon(_area, cr, width, height):
-            pixbuf_width = icon_pixbuf.get_width()
-            pixbuf_height = icon_pixbuf.get_height()
-            if pixbuf_width <= 0 or pixbuf_height <= 0 or width <= 0 or height <= 0:
-                return
-            scale = min(width / pixbuf_width, height / pixbuf_height)
-            draw_width = pixbuf_width * scale
-            draw_height = pixbuf_height * scale
-            x = (width - draw_width) / 2
-            y = (height - draw_height) / 2
-            cr.save()
-            cr.translate(x, y)
-            cr.scale(scale, scale)
-            Gdk.cairo_set_source_pixbuf(cr, icon_pixbuf, 0, 0)
-            cr.paint()
-            cr.restore()
-
-        logo_icon = Gtk.DrawingArea()
-        logo_icon.set_content_width(SIDEBAR_LOGO_WIDTH)
-        logo_icon.set_content_height(logo_height)
-        logo_icon.set_draw_func(draw_sidebar_icon)
+        logo_icon = SidebarLogo(icon_texture, SIDEBAR_LOGO_WIDTH, logo_height)
         logo_icon.set_size_request(SIDEBAR_LOGO_WIDTH, logo_height)
         logo_icon.set_hexpand(False)
         logo_icon.set_vexpand(False)
