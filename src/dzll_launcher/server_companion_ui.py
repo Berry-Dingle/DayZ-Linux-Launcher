@@ -63,6 +63,8 @@ def restart_presentation_tooltip(presentation: dict | None) -> str | None:
 
     if not presentation:
         return None
+    if presentation.get("cycle_tooltip"):
+        return str(presentation["cycle_tooltip"])
     key = presentation.get("presentation_key")
     if key == AWAITING_CYCLE_VERIFICATION_KEY:
         period = presentation.get("awaiting_period_seconds")
@@ -187,6 +189,15 @@ def restart_learning_presentation(summary: dict | None) -> dict | None:
     }
     if summary.get("awaiting_period_seconds") is not None:
         presentation["awaiting_period_seconds"] = summary.get("awaiting_period_seconds")
+    # Restart-seed layer (DZLL server data): its own cycle label, a text
+    # confidence value instead of a percentage, and a fixed tooltip.
+    presentation["cycle_label"] = str(summary.get("cycle_label") or "Restart Cycle:")
+    if summary.get("confidence_text"):
+        presentation["confidence_text"] = str(summary["confidence_text"])
+    if summary.get("cycle_tooltip"):
+        presentation["cycle_tooltip"] = str(summary["cycle_tooltip"])
+    if summary.get("confidence_tooltip"):
+        presentation["confidence_tooltip"] = str(summary["confidence_tooltip"])
     if presentation["authority_consumer"]:
         presentation["countdown_safe"] = bool(summary.get("countdown_safe", False))
         presentation["reason_codes"] = tuple(summary.get("reason_codes") or ())
@@ -936,7 +947,7 @@ class ServerCompanionPanel(Gtk.Box):
             return
 
         confidence_percent = presentation["confidence_percent"]
-        self.restart_cycle_label.set_text("Restart Cycle:")
+        self.restart_cycle_label.set_text(presentation.get("cycle_label", "Restart Cycle:"))
         self.restart_next_label.set_text("Next Restart:")
         self.restart_countdown_label.set_text("Countdown:")
         self.restart_confidence_label.set_text(presentation["confidence_label"])
@@ -952,7 +963,13 @@ class ServerCompanionPanel(Gtk.Box):
         )
         self.restart_countdown_hh_label.set_text(countdown_hh)
         self.restart_countdown_mm_label.set_text(countdown_mm)
-        self.restart_confidence_value_label.set_text(f"{confidence_percent}%")
+        self.restart_confidence_value_label.set_text(
+            presentation.get("confidence_text") or f"{confidence_percent}%"
+        )
+        if hasattr(self.restart_confidence_value_label, "set_tooltip_text"):
+            self.restart_confidence_value_label.set_tooltip_text(
+                presentation.get("confidence_tooltip")
+            )
         self.restart_cycle_row.set_visible(True)
         self.restart_next_row.set_visible(presentation["next_visible"])
         self.restart_countdown_row.set_visible(presentation["countdown_visible"])

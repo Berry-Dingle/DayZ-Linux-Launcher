@@ -99,6 +99,14 @@ from .storage import (
 from .launcher_user_config import set_launcher_shutdown_mode
 from .db import fetch_db_overwrite_local, read_restart_seed_snapshot, read_servers_from_db
 from .restart_seed import EMPTY_SNAPSHOT as EMPTY_RESTART_SEED_SNAPSHOT
+from .restart_seed import (
+    SeedMissWatcher,
+    sc_summary_is_learning,
+    seed_contradicted_by_restart,
+    seed_summary,
+    seed_warning_occurrence,
+)
+from .companion_restart_phase2_scoring import event_learning_eligible
 from .startup_perf import log_startup_phase
 from .live import query_server_live, is_valid_hhmm
 from .server_endpoint import (
@@ -585,6 +593,11 @@ class DZLLWindow(Gtk.ApplicationWindow):
         # Restart-schedule seeds from the server DB (runtime only; see
         # restart_seed.py). Replaced whole by the DB workers after each read.
         self._restart_seed_snapshot = EMPTY_RESTART_SEED_SNAPSHOT
+        # Seed display layer state (runtime only, never persisted).
+        self._restart_seed_suppressed = {}
+        self._restart_seed_watchers = {}
+        self._restart_seed_fired_warnings = set()
+        self._server_companion_seed_layer = None
 
         # Sort defaults
         self.sort_key = "ping"
@@ -3182,7 +3195,9 @@ class DZLLWindow(Gtk.ApplicationWindow):
             summary = companion_display_confidence_summary(
                 summary, candidate, period_seconds=period_seconds
             )
-            return summary
+            return DZLLWindow._apply_restart_seed_layer(
+                self, key, summary, confirmed_offline=confirmed_offline
+            )
         except Exception as exc:
             debug = getattr(self, "_debug_server_companion_alert", None)
             if callable(debug):
@@ -3196,6 +3211,150 @@ class DZLLWindow(Gtk.ApplicationWindow):
                 except Exception:
                     pass
             return None
+
+    # ------------------------------------------------------------------
+    # Restart-seed display layer (decision record D4, D5, D9)
+    # ------------------------------------------------------------------
+
+    def _server_companion_active_seed(self, key, now: float):
+        """The usable, unsuppressed restart seed for ``key`` at ``now``."""
+
+        snapshot = getattr(self, "_restart_seed_snapshot", None)
+        if snapshot is None or not key:
+            return None
+        seed = snapshot.seed_for(key, now)
+        if seed is None:
+            return None
+        suppressed = getattr(self, "_restart_seed_suppressed", None) or {}
+        if suppressed.get(key) == snapshot.metadata.restart_computed_at:
+            return None
+        return seed
+
+    def _suppress_restart_seed(self, key, reason: str, at: float | None = None) -> None:
+        """Ignore ``key``'s seed until the builder publishes new restart data."""
+
+        snapshot = getattr(self, "_restart_seed_snapshot", None)
+        if snapshot is None or not key:
+            return
+        suppressed = getattr(self, "_restart_seed_suppressed", None)
+        if not isinstance(suppressed, dict):
+            suppressed = {}
+            self._restart_seed_suppressed = suppressed
+        suppressed[key] = snapshot.metadata.restart_computed_at
+        layer = getattr(self, "_server_companion_seed_layer", None)
+        if layer and layer[0] == key:
+            self._server_companion_seed_layer = None
+        print(
+            f"[SC] Restart seed ignored for {key}: {reason}"
+            + (f" at {int(at)}" if at is not None else "")
+        )
+
+    def _apply_restart_seed_layer(self, key, summary, *, confirmed_offline: bool = False):
+        """Show the Reported Cycle layer while Server Companion is still learning."""
+
+        try:
+            now = time.time()
+            seed = DZLLWindow._server_companion_active_seed(self, key, now)
+            if seed is None or not sc_summary_is_learning(summary):
+                self._server_companion_seed_layer = None
+                return summary
+            layered = seed_summary(seed, now, confirmed_offline=confirmed_offline)
+            self._server_companion_seed_layer = (key, seed)
+            return layered
+        except Exception:
+            # The layer is optional: never let it replace or hide Server
+            # Companion's own summary.
+            logger.exception("Restart seed layer failed; showing Server Companion's summary")
+            try:
+                self._server_companion_seed_layer = None
+            except Exception:
+                pass
+            return summary
+
+    def _observe_restart_seed_poll(self, key, at: float, healthy: bool) -> None:
+        """Feed one applied poll result to the seed's miss watcher (D5)."""
+
+        watchers = getattr(self, "_restart_seed_watchers", None)
+        if not isinstance(watchers, dict):
+            watchers = {}
+            self._restart_seed_watchers = watchers
+        seed = DZLLWindow._server_companion_active_seed(self, key, at)
+        if seed is None:
+            watchers.pop(key, None)
+            return
+        watcher = watchers.get(key)
+        if watcher is None or watcher.seed != seed:
+            watcher = SeedMissWatcher(seed)
+            watchers[key] = watcher
+        missed = watcher.observe(at, bool(healthy))
+        if missed is not None:
+            watchers.pop(key, None)
+            DZLLWindow._suppress_restart_seed(self, key, "watched_reported_time_without_restart", missed)
+
+    def _check_restart_seed_contradiction(self, key, event) -> None:
+        """An eligible offline restart off the reported grid hides the seed (D9)."""
+
+        if getattr(event, "outcome", None) not in {
+            EventOutcome.CORROBORATED_OFFLINE_RESTART,
+            EventOutcome.CONFIRMED_OFFLINE_RESTART,
+        }:
+            return
+        try:
+            if not event_learning_eligible(event):
+                return
+        except Exception:
+            return
+        restart_at = getattr(event, "canonical_phase_at", None)
+        if restart_at is None:
+            return
+        snapshot = getattr(self, "_restart_seed_snapshot", None)
+        seed = DZLLWindow._server_companion_active_seed(self, key, time.time())
+        if seed is None or snapshot is None:
+            return
+        built_at = snapshot.metadata.built_at
+        if built_at is None or restart_at < built_at:
+            return
+        if seed_contradicted_by_restart(seed, restart_at):
+            DZLLWindow._suppress_restart_seed(self, key, "off_grid_restart_observed", restart_at)
+
+    def _maybe_play_restart_seed_warning(self, snapshot) -> None:
+        """Warn before a reported restart while the seed layer is shown (D5).
+
+        Runtime-only suppression: never touches Server Companion's persisted
+        alert records.  Server Companion's own warning cannot be eligible at
+        the same time, because the layer is shown only while it is learning.
+        """
+
+        layer = getattr(self, "_server_companion_seed_layer", None)
+        key = self._server_companion_restart_learning_key()
+        if not layer or not key or layer[0] != key:
+            return
+        if not bool(getattr(self, "_server_companion_restart_alert_enabled", False)):
+            return
+        if not bool((snapshot or {}).get("online", False)):
+            return
+        now = time.time()
+        seed = DZLLWindow._server_companion_active_seed(self, key, now)
+        if seed is None or seed != layer[1]:
+            return
+        occurrence = seed_warning_occurrence(seed, now)
+        if occurrence is None:
+            return
+        fired = getattr(self, "_restart_seed_fired_warnings", None)
+        if not isinstance(fired, set):
+            fired = set()
+            self._restart_seed_fired_warnings = fired
+        token = (key, int(round(occurrence)))
+        if token in fired:
+            return
+        ok, message = self._play_server_companion_restart_warning_sound()
+        if ok:
+            fired.add(token)
+        else:
+            self._debug_server_companion_alert(
+                f"reported-restart warning playback failed; not marking fired: {message}"
+            )
+        self._set_server_companion_alert_audio_status(None if ok else message)
 
     def _server_companion_restart_alert_usability_summary(self):
         key = self._server_companion_restart_learning_key()
@@ -4284,6 +4443,9 @@ class DZLLWindow(Gtk.ApplicationWindow):
         now_wall = time.time()
         key = self._server_companion_restart_learning_key()
         disposition = live_result_disposition(info)
+        DZLLWindow._observe_restart_seed_poll(
+            self, key, now_wall, disposition is LiveResultDisposition.HEALTHY
+        )
         confirmed_offline = (
             not bool(snapshot.get("online", False))
             and int(
@@ -4622,6 +4784,7 @@ class DZLLWindow(Gtk.ApplicationWindow):
             )
             self._handle_phase2_finalized_events(phase2_update, snapshot)
         self._maybe_play_server_companion_restart_warning(snapshot)
+        DZLLWindow._maybe_play_restart_seed_warning(self, snapshot)
         panel = getattr(self, "server_companion_panel", None)
         if panel is not None:
             visible_snapshot = snapshot
@@ -4739,6 +4902,7 @@ class DZLLWindow(Gtk.ApplicationWindow):
         if not key:
             return
         for event in tuple(getattr(update, "finalized_events", ()) or ()):
+            DZLLWindow._check_restart_seed_contradiction(self, key, event)
             if DZLLWindow._resolve_server_companion_pending_recovery_alert(
                 self, event, snapshot
             ):

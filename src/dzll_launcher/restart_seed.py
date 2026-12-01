@@ -347,3 +347,181 @@ def build_snapshot(
             continue
         seeds[key] = seed
     return RestartSeedSnapshot(metadata=metadata, seeds=seeds, rejected=rejected)
+
+
+# ---------------------------------------------------------------------------
+# Display layer (decision record D4, D5, D9)
+# ---------------------------------------------------------------------------
+
+SEED_PRESENTATION_KEY = "reported_cycle"
+SEED_CYCLE_LABEL = "Reported Cycle:"
+SEED_CONFIDENCE_LABEL = "Countdown Confidence:"
+SEED_CONFIDENCE_TEXT = "Unverified"
+SEED_TOOLTIP = "From DZLL server data.\nNot yet seen by Server Companion."
+SEED_CONFIDENCE_TOOLTIP = (
+    "These restart times come from DZLL's server monitor,\n"
+    "which has watched this server for up to a week.\n"
+    "Server Companion has not seen a restart here yet.\n"
+    "It confirms the cycle once a restart happens on time."
+)
+# Same lead and tolerance as Server Companion's scheduled warning.
+SEED_WARNING_LEAD_SECONDS = 300.0
+SEED_WARNING_TOLERANCE_SECONDS = 30.0
+# Largest wall-clock gap between polls that still counts as continuous
+# monitoring (Server Companion's own sleep-gap bound while online).
+SEED_MONITOR_MAX_GAP_SECONDS = 30.0
+# Server Companion's learning presentations: the layer replaces only these.
+SC_LEARNING_PRESENTATION_KEYS = frozenset(
+    {"none", "pattern_only", "awaiting_cycle_verification"}
+)
+SC_LEARNING_CYCLE_TEXTS = frozenset({"Still Learning", "Learning Restart Pattern"})
+
+
+def seed_phase_tolerance(period_seconds: int) -> float:
+    """Server Companion's phase tolerance formula, defined for every seed
+    period (``candidate_phase_tolerance`` rejects 5 h and 24 h)."""
+
+    return max(5 * 60.0, min(15 * 60.0, 0.05 * period_seconds))
+
+
+def seed_aligned(seed: RestartSeed, at: float) -> bool:
+    """True when ``at`` falls on the seed's grid within tolerance."""
+
+    return _circular_distance(at, seed.phase_seconds, seed.period_seconds) <= seed_phase_tolerance(
+        seed.period_seconds
+    )
+
+
+def sc_summary_is_learning(summary: Mapping[str, object] | None) -> bool:
+    """True when Server Companion has no established cycle to show (D9)."""
+
+    if summary is None:
+        return True
+    if summary.get("presentation_key") in SC_LEARNING_PRESENTATION_KEYS:
+        return True
+    return (
+        summary.get("cycle_period_seconds") is None
+        and not summary.get("presentation_key")
+        and summary.get("cycle_text") in SC_LEARNING_CYCLE_TEXTS
+    )
+
+
+def _hours_text(period_seconds: int) -> str:
+    hours = period_seconds / HOUR
+    if float(hours).is_integer():
+        whole = int(hours)
+        return f"Every {whole} {'Hour' if whole == 1 else 'Hours'}"
+    return f"Every {hours:g} Hours"
+
+
+def seed_display_occurrence(
+    seed: RestartSeed, now: float, *, confirmed_offline: bool
+) -> tuple[float, bool]:
+    """The occurrence to show and whether the countdown is held at zero.
+
+    While the server is confirmed offline shortly after a reported time, the
+    countdown holds at 00:00 on that time (as Server Companion's own
+    countdown does) instead of jumping a whole cycle ahead.
+    """
+
+    upcoming = seed.next_occurrence_after(now)
+    previous = upcoming - seed.period_seconds
+    hold_window = seed_phase_tolerance(seed.period_seconds) + float(
+        seed.downtime_seconds or 0
+    )
+    if confirmed_offline and 0 <= now - previous <= hold_window:
+        return previous, True
+    return upcoming, False
+
+
+def seed_summary(
+    seed: RestartSeed, now: float, *, confirmed_offline: bool = False
+) -> dict:
+    """The panel summary for the Reported Cycle layer (D4)."""
+
+    occurrence, held = seed_display_occurrence(
+        seed, now, confirmed_offline=confirmed_offline
+    )
+    remaining = 0 if held else max(0, int(occurrence - now))
+    return {
+        "presentation_key": SEED_PRESENTATION_KEY,
+        "cycle_label": SEED_CYCLE_LABEL,
+        "cycle_text": _hours_text(seed.period_seconds),
+        "cycle_tooltip": SEED_TOOLTIP,
+        "next_restart_at": occurrence,
+        "next_visible": True,
+        "countdown_text": f"{remaining // 3600:02d}:{(remaining % 3600) // 60:02d}",
+        "countdown_visible": True,
+        "prediction_usable": True,
+        "confidence_label": SEED_CONFIDENCE_LABEL,
+        "confidence_text": SEED_CONFIDENCE_TEXT,
+        "confidence_tooltip": SEED_CONFIDENCE_TOOLTIP,
+        "confidence_visible": True,
+        "confidence_severity": "moderate",
+        "restart_seed": True,
+    }
+
+
+def seed_warning_occurrence(seed: RestartSeed, now: float) -> float | None:
+    """The reported occurrence whose 5-minute warning is due at ``now``."""
+
+    occurrence = seed.next_occurrence_after(now)
+    warning_at = occurrence - SEED_WARNING_LEAD_SECONDS
+    if abs(now - warning_at) <= SEED_WARNING_TOLERANCE_SECONDS:
+        return occurrence
+    return None
+
+
+def seed_contradicted_by_restart(seed: RestartSeed, restart_at: float) -> bool:
+    """An observed restart off the reported grid contradicts the seed (D9)."""
+
+    return not seed_aligned(seed, restart_at)
+
+
+class SeedMissWatcher:
+    """Detects one continuously watched reported occurrence without a restart (D5).
+
+    Fed with every applied poll result.  A target occurrence counts as missed
+    only when the poll stream covered its whole tolerance window with
+    healthy answers and no gap above ``SEED_MONITOR_MAX_GAP_SECONDS``, from
+    before the window started until after it ended.  Any unhealthy result
+    or gap touching the window abandons that occurrence (a restart may have
+    happened, or it was not watched), which is never evidence either way;
+    the watcher then moves to the next occurrence.
+    """
+
+    def __init__(self, seed: RestartSeed):
+        self.seed = seed
+        self._tolerance = seed_phase_tolerance(seed.period_seconds)
+        self._target: float | None = None
+        self._last_at: float | None = None
+
+    def _window(self, occurrence: float) -> tuple[float, float]:
+        return occurrence - self._tolerance, occurrence + self._tolerance
+
+    def _next_target(self, at: float) -> float:
+        # The first occurrence whose window starts after ``at``, so the
+        # watcher sees the whole window.
+        occurrence = self.seed.next_occurrence_after(at)
+        while self._window(occurrence)[0] <= at:
+            occurrence += self.seed.period_seconds
+        return occurrence
+
+    def observe(self, at: float, healthy: bool) -> float | None:
+        """Feed one poll result.  Returns the missed occurrence, or None."""
+
+        last = self._last_at
+        self._last_at = at
+        if self._target is None or last is None or at < last:
+            self._target = self._next_target(at)
+            return None
+        start, end = self._window(self._target)
+        gap_touches_window = last < end and at > start
+        if gap_touches_window and (at - last > SEED_MONITOR_MAX_GAP_SECONDS or not healthy):
+            self._target = self._next_target(at)
+            return None
+        if at >= end:
+            missed = self._target
+            self._target = self._next_target(at)
+            return missed
+        return None
