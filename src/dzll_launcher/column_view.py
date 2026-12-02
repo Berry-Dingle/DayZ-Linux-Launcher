@@ -1200,17 +1200,43 @@ def _bind_ping_light(label: Gtk.Label, obj: ServerObject, perf_metrics=None) -> 
         perf_metrics.count("ping_format_calls")
 
 
+FAV_STAR_MARKUP = {
+    False: '<span foreground="#7a7a7a">☆</span>',
+    True: '<span foreground="#f5c542">★</span>',
+    # A favourite added by IP (Direct Connect): blue instead of yellow.
+    "custom": '<span foreground="#4ea4f6">★</span>',
+}
+FAV_STAR_TOOLTIP = {
+    False: None,
+    True: None,
+    "custom": "Server added by IP.\nRemoving it from favourites hides it from the list.",
+}
+
+
+def _fav_star_state(obj) -> bool | str:
+    """False (not a favourite), True (favourite) or "custom" (favourite added by IP)."""
+    if not isinstance(obj, ServerObject) or not bool(getattr(obj, "fav", False)):
+        return False
+    return "custom" if bool(getattr(obj, "custom", False)) else True
+
+
+def _apply_fav_star(button, state, perf_metrics=None) -> None:
+    label = getattr(button, "_dzll_label", None)
+    if label is not None:
+        label.set_markup(FAV_STAR_MARKUP[state])
+        if perf_metrics is not None:
+            perf_metrics.count("fav_label_writes")
+    set_tooltip = getattr(button, "set_tooltip_text", None)
+    if callable(set_tooltip):
+        set_tooltip(FAV_STAR_TOOLTIP[state])
+    button._dzll_fav_state = state
+
+
 def _bind_fav_button(button: Gtk.Button, obj: ServerObject | None, perf_metrics=None) -> None:
     button._dzll_bound_obj = obj
     if perf_metrics is not None:
         perf_metrics.count("fav_bound_assignments")
-    fav = bool(getattr(obj, "fav", False)) if isinstance(obj, ServerObject) else False
-    button._dzll_fav_state = fav
-    label = getattr(button, "_dzll_label", None)
-    if label is not None:
-        label.set_markup('<span foreground="#f5c542">★</span>' if fav else '<span foreground="#7a7a7a">☆</span>')
-        if perf_metrics is not None:
-            perf_metrics.count("fav_label_writes")
+    _apply_fav_star(button, _fav_star_state(obj), perf_metrics)
 
 
 def _bind_fav_button_light(
@@ -1221,21 +1247,12 @@ def _bind_fav_button_light(
     button._dzll_bound_obj = obj
     if perf_metrics is not None:
         perf_metrics.count("fav_bound_assignments")
-    fav = bool(getattr(obj, "fav", False)) if isinstance(obj, ServerObject) else False
-    if getattr(button, "_dzll_fav_state", None) is fav:
+    state = _fav_star_state(obj)
+    if getattr(button, "_dzll_fav_state", None) == state:
         if perf_metrics is not None:
             perf_metrics.count("drag_skipped_text_writes")
         return
-    label = getattr(button, "_dzll_label", None)
-    if label is not None:
-        label.set_markup(
-            '<span foreground="#f5c542">★</span>'
-            if fav
-            else '<span foreground="#7a7a7a">☆</span>'
-        )
-        if perf_metrics is not None:
-            perf_metrics.count("fav_label_writes")
-    button._dzll_fav_state = fav
+    _apply_fav_star(button, state, perf_metrics)
 
 
 def _make_fav_factory(on_toggle_fav, perf_metrics=None, drag_light=None):

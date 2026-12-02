@@ -6184,7 +6184,9 @@ class DZLLWindow(Gtk.ApplicationWindow):
 
         object_start_ns = time.monotonic_ns() if PERF_LOG_ENABLED else 0
         obj = ServerObject(
-            fav=fav, password=password, third_person=third_person, official=official,
+            fav=fav,
+            custom=k in getattr(self, "_custom_server_injected_keys", ()),
+            password=password, third_person=third_person, official=official,
             name=name, country=country, ip=ip, gport=gport, qport=qport,
             mod_count=cnt, mods_preview=preview, mods_json=mods_json,
             time=time_str, timewarp=timewarp, night_timewarp=night_timewarp,
@@ -6825,6 +6827,7 @@ class DZLLWindow(Gtk.ApplicationWindow):
             object_start_ns = time.monotonic_ns() if PERF_LOG_ENABLED else 0
             obj = ServerObject(
                 fav=fav,
+                custom=k in getattr(self, "_custom_server_injected_keys", ()),
                 password=password,
                 third_person=third_person,
                 official=official,
@@ -7168,9 +7171,7 @@ class DZLLWindow(Gtk.ApplicationWindow):
         def row_sort_key(obj: ServerObject):
             key_start = time.perf_counter() if DEBUG_SORT else None
             try:
-                fav_group = 0
-                if bool(self.settings.get("pin_favorite_servers", False)):
-                    fav_group = 0 if bool(getattr(obj, "fav", False)) else 1
+                fav_group = DZLLWindow._favourite_sort_group(self, obj)
 
                 trusted_group = 0
                 if bool(self.settings.get("prioritise_trusted_servers", False)):
@@ -8883,6 +8884,9 @@ class DZLLWindow(Gtk.ApplicationWindow):
             self._filter_state = state
         k = getattr(obj, "filter_key", None) or fav_key(obj.ip, obj.gport)
         is_fav = bool(getattr(self, "favorites", {}).get(k, False))
+        # A server added by IP lives in the browser only while it is a favourite.
+        if bool(getattr(obj, "custom", False)) and not is_fav:
+            return False
         if bool(state.get("hide_official_servers", False)) and bool(getattr(obj, "official", False)) and not is_fav:
             return False
 
@@ -9309,6 +9313,26 @@ class DZLLWindow(Gtk.ApplicationWindow):
     # ----------------------------
     # Sorting
     # ----------------------------
+    def _favourite_sort_group(self, obj) -> int:
+        """Favourite tier for sorting: yellow 0, blue (added by IP) 1, others 2.
+
+        Applies while Pin Favourites or Show Favourites is on; otherwise every
+        row is in tier 0 and the normal sort decides.
+        """
+        pin = bool(self.settings.get("pin_favorite_servers", False))
+        show_fav = False
+        if not pin:
+            checkbox = getattr(self, "cb_show_fav", None)
+            try:
+                show_fav = bool(checkbox.get_active()) if checkbox is not None else False
+            except Exception:
+                show_fav = False
+        if not (pin or show_fav):
+            return 0
+        if not bool(getattr(obj, "fav", False)):
+            return 2
+        return 1 if bool(getattr(obj, "custom", False)) else 0
+
     def _sort_func(self, a: ServerObject, b: ServerObject, _data=None):
         debug_key = str(getattr(self, "sort_key", "") or "")
         start = time.perf_counter() if (PERF_LOG_ENABLED or DEBUG_SORT) else None
@@ -9349,9 +9373,10 @@ class DZLLWindow(Gtk.ApplicationWindow):
             has_a, ka = played_sort_value(a)
             has_b, kb = played_sort_value(b)
 
-            c = 0
-            if bool(self.settings.get("pin_favorite_servers", False)):
-                c = cmp_int(0 if bool(getattr(a, "fav", False)) else 1, 0 if bool(getattr(b, "fav", False)) else 1)
+            c = cmp_int(
+                DZLLWindow._favourite_sort_group(self, a),
+                DZLLWindow._favourite_sort_group(self, b),
+            )
             if c == 0:
                 c = cmp_int(0 if has_a else 1, 0 if has_b else 1)
             if c == 0 and has_a and has_b:
@@ -9371,13 +9396,12 @@ class DZLLWindow(Gtk.ApplicationWindow):
                 return Gtk.Ordering.EQUAL
             return Gtk.Ordering.SMALLER if c < 0 else Gtk.Ordering.LARGER
 
-        if bool(self.settings.get("pin_favorite_servers", False)):
-            ga = 0 if bool(getattr(a, "fav", False)) else 1
-            gb = 0 if bool(getattr(b, "fav", False)) else 1
-            c = cmp_int(ga, gb)
-
-            if c != 0:
-                return Gtk.Ordering.SMALLER if c < 0 else Gtk.Ordering.LARGER
+        c = cmp_int(
+            DZLLWindow._favourite_sort_group(self, a),
+            DZLLWindow._favourite_sort_group(self, b),
+        )
+        if c != 0:
+            return Gtk.Ordering.SMALLER if c < 0 else Gtk.Ordering.LARGER
 
         if bool(self.settings.get("prioritise_trusted_servers", False)):
             ga = bm_group(a)

@@ -439,6 +439,8 @@ class ServerObject(GObject.Object):
 
     # Core display fields
     fav = GObject.Property(type=bool, default=False)
+    # Added by IP (Direct Connect store), not from the server database.
+    custom = GObject.Property(type=bool, default=False)
     password = GObject.Property(type=bool, default=False)
     official = GObject.Property(type=bool, default=False)
     third_person = GObject.Property(type=bool, default=False)
