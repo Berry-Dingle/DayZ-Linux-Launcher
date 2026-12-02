@@ -96,10 +96,18 @@ def test_favourite_bypasses_ping_and_minimum_slot_filters(obj, state):
     assert matches(obj, pin=False, **state)
 
 
-def test_pin_off_favourite_obeys_test_server_filter():
+@pytest.mark.parametrize("pin", [False, True])
+def test_favourite_bypasses_test_server_filter(pin):
     favourite = server("Test", fav=True)
     favourite.is_likely_test_server = True
-    assert not matches(favourite, pin=False, hide_test_servers=True)
+    assert matches(favourite, pin=pin, hide_test_servers=True)
+
+
+def test_non_favourite_test_server_is_hidden():
+    other = server("Test")
+    other.is_likely_test_server = True
+    assert not matches(other, pin=False, hide_test_servers=True)
+    assert matches(other, pin=False, hide_test_servers=False)
 
 
 @pytest.mark.parametrize(

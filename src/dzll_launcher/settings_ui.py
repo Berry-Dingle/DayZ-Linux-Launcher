@@ -1412,7 +1412,7 @@ class SettingsUI:
             "show_background_download_buttons",
             default=False,
         ))
-        box.append(self._settings_row_switch("Hide Test Servers By Default", "hide_test_servers", default=True))
+        box.append(self._settings_row_switch("Hide Test Servers", "hide_test_servers", default=True))
         box.append(self._settings_row_switch("Hide News Ticker", "hide_news_ticker", default=False))
         # These controls are currently exposed in the sidebar; the underlying
         # settings are intentionally retained for persistence and future reuse.

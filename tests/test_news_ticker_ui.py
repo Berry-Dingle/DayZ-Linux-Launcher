@@ -573,7 +573,7 @@ def test_settings_row_is_directly_below_hide_test_servers():
     source = (ROOT / "src/dzll_launcher/settings_ui.py").read_text(encoding="utf-8")
     general = source.split("    def _settings_page_general", 1)[1].split("    def _settings_page_launch", 1)[0]
     lines = [ln.strip() for ln in general.splitlines() if ln.strip()]
-    hide_test = next(i for i, ln in enumerate(lines) if '"Hide Test Servers By Default"' in ln)
+    hide_test = next(i for i, ln in enumerate(lines) if '"Hide Test Servers"' in ln)
     assert lines[hide_test + 1] == (
         'box.append(self._settings_row_switch("Hide News Ticker", "hide_news_ticker", default=False))'
     )

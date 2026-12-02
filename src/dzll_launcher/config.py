@@ -154,20 +154,52 @@ DISCLAIMER_TEXT = (
 )
 
 # Test server identification
-TEST_SERVER_MARKERS = (
+# See likely_test_server.py. Names are split into lowercase word tokens first
+# (CamelCase and every non-alphanumeric character separate words).
+# Whole-word markers.
+TEST_SERVER_WORDS = frozenset((
     "test",
-    "testserver",
-    "test server",
+    "tests",
     "testing",
     "tester",
-    "dev",
-    "dev server",
-    "devserver",
-    "development",
-    "development server",
-    "developpement",
-    "playtest",
-    "dev build",
+    "testers",
+    "testserver",
+    "testservers",
     "teste",
-    "|test|",
+    "testes",
+    "testy",  # Polish plural ("Strefa Testy")
+    "playtest",
+    "playtesting",
+    "betatest",
+    "dev",
+    "devserver",
+    "devbuild",
+    "devbranch",
+    "development",
+    "developpement",
+))
+# Unambiguous markers that also count inside a longer token (sentinaltestserver).
+TEST_SERVER_SUBSTRINGS = (
+    "testserver",
+    "testing",
+    "testbuild",
+    "testphase",
+    "playtest",
+    "devserver",
+    "devbuild",
+    "development",
+    "developpement",
 )
+# English words that contain those substrings.
+TEST_SERVER_ENGLISH_PREFIX_EXCLUSIONS = ("contest", "protest", "detest", "attest")
+# English words ending in "test" that are not a glued "<name>test".
+TEST_SERVER_ENGLISH_SUFFIX_EXCLUSIONS = (
+    "latest", "fittest", "fattest", "greatest", "bestest", "contest",
+    "protest", "attest", "detest", "fastest", "hottest", "wettest",
+    "biggest", "smartest", "shortest", "strictest", "tightest", "lightest",
+    "brightest", "sweetest", "quietest", "cutest", "softest", "neatest",
+    "flattest", "politest",
+)
+# "In Development" / "Under Development" marks a public server being built.
+TEST_SERVER_IN_PROGRESS_WORDS = frozenset(("in", "under", "en"))
+TEST_SERVER_IN_PROGRESS_MARKERS = frozenset(("dev", "development", "developpement"))
