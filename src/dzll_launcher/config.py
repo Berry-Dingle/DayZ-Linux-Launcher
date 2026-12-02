@@ -61,6 +61,9 @@ RIGHT_COL_PX = (60, 40, 140, 70, 50, 40, 40)
 CFG_DIR = os.path.expanduser("~/.config/dzll")
 FAV_PATH = os.path.join(CFG_DIR, "favorites.json")
 
+# Servers added by IP (Direct Connect), local
+CUSTOM_SERVERS_PATH = os.path.join(CFG_DIR, "custom_servers.json")
+
 # Last played file (local)
 LAST_PLAYED_PATH = os.path.join(CFG_DIR, "last_played.json")
 LAST_PLAYED_PRUNE_DAYS = 90

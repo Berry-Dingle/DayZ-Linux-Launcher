@@ -80,6 +80,7 @@ from .config import (
     SCHEMA4_AUTHORITY_PRODUCTION_CUTOVER_ENABLED,
 )
 from .likely_test_server import is_likely_test_server_name
+from .custom_servers import load_custom_servers, merge_custom_rows
 
 from .storage import (
     load_favorites,
@@ -641,6 +642,9 @@ class DZLLWindow(Gtk.ApplicationWindow):
 
         self.favorites = load_favorites()
         self.last_played = load_last_played()
+        # Servers added by IP. Shown only while the server DB has no row for them.
+        self.custom_servers = load_custom_servers()
+        self._custom_server_injected_keys = frozenset()
         self._last_played_presentation_token = None
         self._last_server_companion_saved = load_last_companion_server()
         # R7: the learning database (pending-import apply, read, strict
@@ -5813,9 +5817,10 @@ class DZLLWindow(Gtk.ApplicationWindow):
         self._suggestion_sweep_fallback_ready = not fetched_ok
         validation_start_ns = time.monotonic_ns() if PERF_LOG_ENABLED else 0
         endpoint_valid_rows = []
+        db_keys = set()
         for dbrow in rows or []:
             try:
-                normalize_server_endpoint(
+                db_ip, db_gport, _db_qport = normalize_server_endpoint(
                     dbrow.get("ip"),
                     dbrow.get("gport"),
                     dbrow.get("qport"),
@@ -5824,6 +5829,15 @@ class DZLLWindow(Gtk.ApplicationWindow):
             except (AttributeError, ServerEndpointValidationError):
                 continue
             endpoint_valid_rows.append(dbrow)
+            db_keys.add(fav_key(db_ip, db_gport))
+        # Direct Connect servers join the same row path. A DB row for the same
+        # ip:gameport wins; the custom record stays on disk for when the DB
+        # drops it.
+        custom_rows, custom_injected, _custom_shadowed = merge_custom_rows(
+            db_keys, getattr(self, "custom_servers", None),
+        )
+        endpoint_valid_rows.extend(custom_rows)
+        self._custom_server_injected_keys = custom_injected
 
         if PERF_LOG_ENABLED:
             self._startup_perf_db_apply_context["valid_rows"] = len(endpoint_valid_rows)
