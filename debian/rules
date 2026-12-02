@@ -7,6 +7,10 @@ export PYBUILD_SYSTEM=pyproject
 
 override_dh_auto_install:
 	dh_auto_install --destdir=debian/dzll-launcher/
+	install -D -m 0755 packaging/linux/install-update \
+		debian/dzll-launcher/usr/libexec/dzll-launcher/install-update
+	install -D -m 0644 packaging/linux/com.bdingle.dzll.install-update.policy \
+		debian/dzll-launcher/usr/share/polkit-1/actions/com.bdingle.dzll.install-update.policy
 	install -D -m 0644 \
 		src/dzll_launcher/native/linux_x86_64/libsteam_api.so \
 		debian/dzll-launcher/usr/lib/python3/dist-packages/dzll_launcher/native/linux_x86_64/libsteam_api.so

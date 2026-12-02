@@ -1,0 +1,69 @@
+#!/bin/sh
+# DZLL update installer. DZLL runs it as root through pkexec, so the
+# system's approval prompt appears while DZLL is still open.
+#
+# Usage: install-update rpm|deb|arch|dry-run PACKAGE SHA256
+#
+# After approval it prints "ready" and waits. DZLL then shuts down fully
+# (saving its data) and, as its last step, writes "go" on stdin; only then
+# is the package installed. End of input or anything else (DZLL closed,
+# crashed or changed its mind) exits without installing.
+set -u
+export LC_ALL=C
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+
+if [ "$#" -ne 3 ]; then
+    echo "usage: install-update rpm|deb|arch|dry-run PACKAGE SHA256" >&2
+    exit 2
+fi
+kind=$1
+pkg=$2
+sum=$3
+
+case $kind in
+    rpm) suffix=.rpm ;;
+    deb) suffix=.deb ;;
+    arch) suffix=.pkg.tar.zst ;;
+    dry-run) suffix= ;;
+    *) echo "install-update: unknown package kind" >&2; exit 2 ;;
+esac
+case $pkg in
+    /*"$suffix") ;;
+    *) echo "install-update: package path must be absolute and end in $suffix" >&2; exit 2 ;;
+esac
+case $sum in
+    ""|*[!0-9a-f]*) echo "install-update: bad checksum" >&2; exit 2 ;;
+esac
+if [ "${#sum}" -ne 64 ]; then
+    echo "install-update: bad checksum" >&2
+    exit 2
+fi
+if [ -L "$pkg" ] || [ ! -f "$pkg" ]; then
+    echo "install-update: package not found" >&2
+    exit 2
+fi
+
+echo ready
+# From here on, all output goes to DZLL's install log.
+exec 1>&2
+
+if ! IFS= read -r go; then
+    echo "install-update: DZLL closed without confirming; nothing installed" >&2
+    exit 3
+fi
+if [ "$go" != go ]; then
+    echo "install-update: cancelled by DZLL; nothing installed" >&2
+    exit 3
+fi
+if ! printf '%s  %s\n' "$sum" "$pkg" | sha256sum -c --status -; then
+    echo "install-update: the package changed; nothing installed" >&2
+    exit 4
+fi
+
+case $kind in
+    rpm) exec dnf install -y "$pkg" ;;
+    deb) exec env DEBIAN_FRONTEND=noninteractive apt-get install -y "$pkg" ;;
+    arch) exec pacman -U --noconfirm "$pkg" ;;
+    dry-run) echo "install-update: dry run, nothing installed"; exit 0 ;;
+esac

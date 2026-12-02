@@ -208,7 +208,25 @@ def test_update_card_download_states(isolated_window_state, monkeypatch):
         _close_window(app, win)
 
 
-def _eligible(monkeypatch, ui_module, handed):
+class FakeSession:
+    """Stands in for update_install.ApprovalSession: answers the prompt."""
+
+    answer = None  # None = approved, else an InstallOutcome
+    made = []
+
+    def __init__(self, prepared):
+        self.prepared = prepared
+        self.aborted = False
+        FakeSession.made.append(self)
+
+    def wait_for_approval(self):
+        return FakeSession.answer
+
+    def abort(self):
+        self.aborted = True
+
+
+def _eligible(monkeypatch, ui_module, handed, answer=None):
     from dzll_launcher import update_package
 
     target = update_package.InstallTarget("deb", None, True)
@@ -216,38 +234,90 @@ def _eligible(monkeypatch, ui_module, handed):
     monkeypatch.setattr(ui_module.update_package, "detect_install", lambda: target)
     monkeypatch.setattr(ui_module.update_package, "prepare_update", lambda *a, **k: prepared)
     monkeypatch.setattr(ui_module, "INSTALL_COUNTDOWN_TICK_MS", 10)
+    FakeSession.answer = answer
+    FakeSession.made = []
+    monkeypatch.setattr(ui_module.update_install, "ApprovalSession", FakeSession)
     return prepared
 
 
-def test_update_is_one_click_download_then_install(isolated_window_state, monkeypatch):
+def test_update_is_one_click_download_approve_then_install(isolated_window_state, monkeypatch):
     from dzll_launcher import update_ui as update_ui_module
 
     app = _new_app()
     win = window_module.DZLLWindow(app)
     try:
         handed = []
-        monkeypatch.setattr(app, "request_update_install", lambda p: handed.append(p))
+        monkeypatch.setattr(app, "request_update_install", lambda s: handed.append(s))
         ui, _opened = _sync_card(monkeypatch, win)
         prepared = _eligible(monkeypatch, update_ui_module, handed)
-        assert ui.update_sub_lbl.get_text() == "Version v9.9.9-beta can be downloaded via the button below."
+        assert ui.update_sub_lbl.get_text() == "Version v9.9.9-beta can be installed via the button below."
         assert _labels(ui) == ["UPDATE", "REMIND ME LATER", "SKIP THIS VERSION"]
 
         ticks = []
         real = ui._countdown_text
         monkeypatch.setattr(ui, "_countdown_text", lambda n: ticks.append(n) or real(n))
         monkeypatch.setattr(update_ui_module, "INSTALL_COUNTDOWN_TICK_MS", 100)
+        # Queue workers so the approval is answered only after the countdown.
+        queued = []
+        monkeypatch.setattr(ui, "_submit", queued.append)
         ui.start_update()
+        queued.pop(0)()  # the download worker
         _settle(0.03)
         assert ui.state == "installing"
         assert ui.update_title_lbl.get_text() == "Installing Update"
         assert ui.update_sub_lbl.get_text() == (
-            "DZLL will close in 12 seconds to install the update.\n"
-            "Your system will ask you to approve the install, then DZLL reopens."
+            "The install starts in 12 seconds.\n"
+            "Your system will ask you to approve it, then DZLL closes, installs the update and reopens."
         )
         assert _labels(ui) == ["CANCEL"]
         _settle(1.6)
-        assert ticks == list(range(12, 0, -1))  # a visible countdown before closing
-        assert handed == [prepared]  # DZLL closes; app installs after shutdown
+        assert ticks == list(range(12, 0, -1))
+        # The system prompt is up; DZLL is still open.
+        assert ui.state == "approving"
+        assert ui.update_title_lbl.get_text() == "Approve The Install"
+        assert _labels(ui) == []
+        assert handed == []
+        queued.pop(0)()  # the prompt is approved
+        _settle(0.1)
+        assert ui.state == "closing"
+        assert len(handed) == 1 and handed[0].prepared == prepared
+        ui.shutdown()  # window shutdown must not abort the handed-over session
+        assert not handed[0].aborted
+    finally:
+        _close_window(app, win)
+
+
+def test_cancelled_prompt_keeps_dzll_open(isolated_window_state, monkeypatch):
+    from dzll_launcher import update_install
+    from dzll_launcher import update_ui as update_ui_module
+
+    app = _new_app()
+    win = window_module.DZLLWindow(app)
+    try:
+        handed = []
+        monkeypatch.setattr(app, "request_update_install", lambda s: handed.append(s))
+        ui, _opened = _sync_card(monkeypatch, win)
+        _eligible(monkeypatch, update_ui_module, handed,
+                  answer=update_install.InstallOutcome(update_install.CANCELLED, 127))
+        ui.start_update()
+        _settle(0.5)
+        assert handed == []  # no restart
+        assert ui.state == "result"
+        assert ui.update_title_lbl.get_text() == "Update Not Installed"
+        assert "not approved" in ui.update_sub_lbl.get_text()
+        assert _labels(ui) == ["TRY AGAIN", "CLOSE"]
+
+        # TRY AGAIN goes straight to the prompt: no second countdown.
+        counted = []
+        monkeypatch.setattr(ui, "_countdown_text", lambda n: counted.append(n) or "")
+        FakeSession.answer = update_install.InstallOutcome(update_install.NO_AGENT, 127)
+        _buttons(ui.btn_row)[0].emit("clicked")  # TRY AGAIN
+        _settle(0.5)
+        assert counted == []
+        assert ui.state == "manual"
+        assert _labels(ui) == ["COPY COMMAND"]
+        assert ui.command_lbl.get_text() == "sudo apt install /c/p.deb"
+        assert handed == []
     finally:
         _close_window(app, win)
 
@@ -259,7 +329,7 @@ def test_update_waits_while_dzll_is_busy(isolated_window_state, monkeypatch):
     win = window_module.DZLLWindow(app)
     try:
         handed = []
-        monkeypatch.setattr(app, "request_update_install", lambda p: handed.append(p))
+        monkeypatch.setattr(app, "request_update_install", lambda s: handed.append(s))
         ui, _opened = _sync_card(monkeypatch, win)
         prepared = _eligible(monkeypatch, update_ui_module, handed)
         busy = ["a join or mod preparation is running"]
@@ -270,24 +340,51 @@ def test_update_waits_while_dzll_is_busy(isolated_window_state, monkeypatch):
         assert ui.state == "waiting"
         assert _labels(ui) == ["INSTALL AND RESTART"]
         assert "when a join or mod preparation is running has finished" in ui.update_sub_lbl.get_text()
-        assert handed == []
+        assert handed == [] and FakeSession.made == []  # no prompt while busy
 
         busy[0] = ""
         _buttons(ui.btn_row)[0].emit("clicked")
-        _settle(0.3)
-        assert handed == [prepared]
+        _settle(0.5)
+        assert len(handed) == 1 and handed[0].prepared == prepared
     finally:
         _close_window(app, win)
 
 
-def test_update_install_can_be_cancelled_while_closing(isolated_window_state, monkeypatch):
+def test_busy_after_approval_aborts_the_helper(isolated_window_state, monkeypatch):
     from dzll_launcher import update_ui as update_ui_module
 
     app = _new_app()
     win = window_module.DZLLWindow(app)
     try:
         handed = []
-        monkeypatch.setattr(app, "request_update_install", lambda p: handed.append(p))
+        monkeypatch.setattr(app, "request_update_install", lambda s: handed.append(s))
+        ui, _opened = _sync_card(monkeypatch, win)
+        _eligible(monkeypatch, update_ui_module, handed)
+        busy = [""]
+        monkeypatch.setattr(win, "update_install_blocker", lambda: busy[0])
+        real_approved = ui._approved
+
+        def became_busy(session):
+            busy[0] = "a Mod Manager operation is running"  # started during the prompt
+            real_approved(session)
+        monkeypatch.setattr(ui, "_approved", became_busy)
+        ui.start_update()
+        _settle(0.5)
+        assert handed == []
+        assert FakeSession.made[0].aborted
+        assert ui.state == "waiting"
+    finally:
+        _close_window(app, win)
+
+
+def test_update_install_can_be_cancelled_during_countdown(isolated_window_state, monkeypatch):
+    from dzll_launcher import update_ui as update_ui_module
+
+    app = _new_app()
+    win = window_module.DZLLWindow(app)
+    try:
+        handed = []
+        monkeypatch.setattr(app, "request_update_install", lambda s: handed.append(s))
         ui, _opened = _sync_card(monkeypatch, win)
         _eligible(monkeypatch, update_ui_module, handed)
         monkeypatch.setattr(update_ui_module, "INSTALL_COUNTDOWN_TICK_MS", 100)
@@ -295,9 +392,27 @@ def test_update_install_can_be_cancelled_while_closing(isolated_window_state, mo
         _settle(0.05)
         assert ui.state == "installing"
         ui.cancel_update()
-        _settle(0.4)
+        _settle(1.6)
         assert ui.state == "offer"
-        assert handed == []
+        assert handed == [] and FakeSession.made == []
+    finally:
+        _close_window(app, win)
+
+
+def test_window_shutdown_aborts_a_pending_prompt(isolated_window_state, monkeypatch):
+    from dzll_launcher import update_ui as update_ui_module
+
+    app = _new_app()
+    win = window_module.DZLLWindow(app)
+    try:
+        ui, _opened = _sync_card(monkeypatch, win)
+        prepared = _eligible(monkeypatch, update_ui_module, [])
+        monkeypatch.setattr(ui, "_submit", lambda worker: None)  # prompt never answered
+        ui.prepared = prepared
+        ui._request_approval(prepared)
+        assert ui.state == "approving"
+        ui.shutdown()
+        assert FakeSession.made[0].aborted
     finally:
         _close_window(app, win)
 

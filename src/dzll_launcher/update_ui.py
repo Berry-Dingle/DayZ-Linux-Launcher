@@ -38,8 +38,9 @@ class UpdateUI:
         self.progress_bar: Gtk.ProgressBar | None = None
         self.command_lbl: Gtk.Label | None = None
         self.btn_row: Gtk.Box | None = None
-        # "offer", "checking", "downloading", "installing", "waiting",
-        # "manual", "error" or "result".
+        # "offer", "checking", "downloading", "installing" (countdown),
+        # "approving" (system prompt), "closing", "waiting", "manual",
+        # "error" or "result".
         self.state = "offer"
         self.prepared: update_package.PreparedUpdate | None = None
         # Text the COPY COMMAND button copies.
@@ -49,6 +50,10 @@ class UpdateUI:
         self._generation = 0
         self._last_progress_draw = 0.0
         self._uniform_button_width = 0
+        # Approval waiting on the system prompt (not yet handed to the app).
+        self._session = None
+        # TRY AGAIN goes straight to the prompt (no second countdown).
+        self._skip_countdown = False
 
     def build(self, overlay: Gtk.Overlay) -> Gtk.Revealer:
         scrim = Gtk.Box()
@@ -227,7 +232,7 @@ class UpdateUI:
         self._show_state(
             "offer",
             "A New Version Of DZLL Is Available:",
-            f"Version {tag} can be downloaded via the button below.",
+            f"Version {tag} can be installed via the button below.",
             self._offer_buttons(),
         )
 
@@ -241,6 +246,8 @@ class UpdateUI:
         tag = self._tag()
         if not tag or self.state in ("checking", "downloading"):
             return
+        if _args:  # clicked UPDATE / TRY AGAIN on a download error: count down
+            self._skip_countdown = False
         self._generation += 1
         generation = self._generation
         cancel = threading.Event()
@@ -354,6 +361,11 @@ class UpdateUI:
         if blocker:
             self._show_waiting(prepared, blocker)
             return
+        if self._skip_countdown:
+            # A retry: the user has already read the countdown once.
+            self._skip_countdown = False
+            self._request_approval(prepared)
+            return
         self._generation += 1
         generation = self._generation
         remaining = [int(INSTALL_COUNTDOWN_SECONDS)]
@@ -380,9 +392,7 @@ class UpdateUI:
             if blocker_now:
                 self._show_waiting(prepared, blocker_now)
                 return False
-            begin = getattr(self._win, "begin_update_install", None)
-            if not callable(begin) or not begin(prepared):
-                self._show_waiting(prepared, self._blocker() or "DZLL is busy")
+            self._request_approval(prepared)
             return False
 
         GLib.timeout_add(INSTALL_COUNTDOWN_TICK_MS, tick)
@@ -391,9 +401,67 @@ class UpdateUI:
     def _countdown_text(seconds: int) -> str:
         unit = "second" if seconds == 1 else "seconds"
         return (
-            f"DZLL will close in {seconds} {unit} to install the update.\n"
-            "Your system will ask you to approve the install, then DZLL reopens."
+            f"The install starts in {seconds} {unit}.\n"
+            "Your system will ask you to approve it, then DZLL closes, "
+            "installs the update and reopens."
         )
+
+    def _request_approval(self, prepared):
+        """Show the system's approval prompt while DZLL stays open.  Only an
+        approved install closes DZLL; a cancel leaves it running."""
+        self._generation += 1
+        generation = self._generation
+        session = update_install.ApprovalSession(prepared)
+        self._session = session
+        self._show_state(
+            "approving",
+            "Approve The Install",
+            "Approve the install in your system's prompt.\n"
+            "DZLL then closes, installs the update and reopens.",
+            [],
+        )
+
+        def answered(outcome):
+            if generation != self._generation or self._session is not session:
+                session.abort()
+                return False
+            if outcome is None:
+                self._approved(session)
+            else:
+                self._session = None
+                self.show_result(update_install.result_record(prepared, outcome))
+            return False
+
+        def worker():
+            try:
+                outcome = session.wait_for_approval()
+            except Exception:
+                outcome = update_install.InstallOutcome(update_install.FAILED, None)
+            GLib.idle_add(answered, outcome)
+
+        self._submit(worker)
+
+    def _approved(self, session):
+        prepared = session.prepared
+        blocker = self._blocker()
+        begin = getattr(self._win, "begin_update_install", None)
+        if blocker or not callable(begin):
+            self._session = None
+            session.abort()
+            self._show_waiting(prepared, blocker or "DZLL is busy")
+            return
+        self._show_state(
+            "closing",
+            "Installing Update",
+            "Approved. DZLL is closing to install the update\u2026",
+            [],
+        )
+        # From here the app owns the session (exit tail); window shutdown
+        # must not abort it.
+        self._session = None
+        if not begin(session):
+            session.abort()
+            self._show_waiting(prepared, self._blocker() or "DZLL is busy")
 
     def _blocker(self) -> str:
         check = getattr(self._win, "update_install_blocker", None)
@@ -478,6 +546,7 @@ class UpdateUI:
 
     def _retry_from_result(self, *_args):
         self.state = "offer"
+        self._skip_countdown = True
         self.start_update()
 
     def _on_failed(self, message: str):
@@ -501,11 +570,15 @@ class UpdateUI:
             pass
 
     def shutdown(self):
-        """Stop a running download (window shutdown)."""
+        """Stop a running download or a pending approval (window shutdown)."""
         if self._cancel is not None:
             self._cancel.set()
         self._cancel = None
         self._generation += 1
+        session = self._session
+        self._session = None
+        if session is not None:
+            session.abort()
 
     def open_update_url(self, *_args):
         url = str((self._win._update_info or {}).get("url") or RELEASES_URL).strip() or RELEASES_URL

@@ -30,108 +30,180 @@ def _prepared(cache, kind="rpm", data=b"package-bytes"):
     return up.PreparedUpdate("v9.9.9-beta", kind, str(path), hashlib.sha256(data).hexdigest())
 
 
-class FakeRun:
-    def __init__(self, code=0, output=""):
-        self.code, self.output, self.calls = code, output, []
-
-    def __call__(self, argv, *, stdin, stdout, stderr, timeout, check):
-        self.calls.append(argv)
-        assert stdin is subprocess.DEVNULL and stderr is subprocess.STDOUT and check is False
-        stdout.write(self.output)
-        return subprocess.CompletedProcess(argv, self.code)
+HELPER = os.path.join(os.path.dirname(__file__), "..", "packaging", "linux", "install-update")
 
 
-def test_install_argv_is_fixed_and_shell_free():
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(ui.shutil, "which", lambda n: f"/usr/bin/{n}")
-        assert ui.install_argv("rpm", "/p.rpm") == ["/usr/bin/dnf", "install", "-y", "/p.rpm"]
-        assert ui.install_argv("deb", "/p.deb") == [
-            "/usr/bin/env", "DEBIAN_FRONTEND=noninteractive", "/usr/bin/apt-get", "install", "-y", "/p.deb"]
-        assert ui.install_argv("arch", "/p.zst") == ["/usr/bin/pacman", "-U", "--noconfirm", "/p.zst"]
-        with pytest.raises(ValueError):
-            ui.install_argv("snap", "/p")
+def _helper(*args, stdin=""):
+    return subprocess.run(["sh", HELPER, *args], input=stdin, capture_output=True, text=True, timeout=20)
 
 
-@pytest.mark.parametrize("kind,tail", [
-    ("rpm", ["/usr/bin/dnf", "install", "-y"]),
-    ("deb", ["/usr/bin/env", "DEBIAN_FRONTEND=noninteractive", "/usr/bin/apt-get", "install", "-y"]),
-    ("arch", ["/usr/bin/pacman", "-U", "--noconfirm"]),
-])
-def test_install_runs_through_pkexec(cache, kind, tail):
-    prepared = _prepared(cache, kind)
-    run = FakeRun(0, "Complete!\n")
-    outcome = ui.run_install(prepared, run=run, notify=lambda: None)
-    assert outcome.status == ui.INSTALLED and outcome.exit_code == 0
-    assert run.calls == [["/usr/bin/pkexec", *tail, prepared.path]]
-    log = (cache / "install.log").read_text()
-    assert log.startswith("$ /usr/bin/pkexec ") and "Complete!" in log
+def test_helper_waits_for_go_before_doing_anything(cache):
+    prepared = _prepared(cache)
+    ok = _helper("dry-run", prepared.path, prepared.sha256, stdin="go\n")
+    assert ok.returncode == 0
+    assert ok.stdout == "ready\n"  # everything after "ready" goes to stderr (the log)
+    assert "dry run, nothing installed" in ok.stderr
+
+    for stdin, code in (("", 3), ("abort\n", 3)):
+        res = _helper("dry-run", prepared.path, prepared.sha256, stdin=stdin)
+        assert res.returncode == code
+        assert res.stdout == "ready\n"
+        assert "nothing installed" in res.stderr
 
 
-@pytest.mark.parametrize("code,output,status", [
-    (126, "", ui.CANCELLED),
-    (127, "Error executing command as another user: No authentication agent found.\n", ui.NO_AGENT),
-    # KDE: Cancel on the prompt is 127 "Not authorized", not 126.
-    (127, "Error executing command as another user: Not authorized\n\nThis incident has been reported.\n",
-     ui.CANCELLED),
-    (1, "Error: dependency problem\n", ui.FAILED),
-])
-def test_install_outcomes(cache, code, output, status):
-    outcome = ui.run_install(_prepared(cache), run=FakeRun(code, output), notify=lambda: None)
-    assert outcome.status == status
-    assert outcome.exit_code == code
-
-
-def test_install_refuses_a_changed_package(cache):
+def test_helper_rechecks_the_package_after_go(cache):
     prepared = _prepared(cache)
     with open(prepared.path, "ab") as fh:
         fh.write(b"x")
-    run = FakeRun()
-    assert ui.run_install(prepared, run=run, notify=lambda: None).status == ui.FILE_CHANGED
-    assert run.calls == []
+    res = _helper("dry-run", prepared.path, prepared.sha256, stdin="go\n")
+    assert res.returncode == 4
+    assert "changed" in res.stderr
 
 
-def test_install_refuses_a_package_outside_the_cache(cache, tmp_path):
+@pytest.mark.parametrize("args", [
+    ("rpm", "/tmp/p.deb", "a" * 64),          # wrong suffix
+    ("rpm", "relative.rpm", "a" * 64),        # not absolute
+    ("deb", "/missing.deb", "a" * 64),        # missing
+    ("snap", "/p.snap", "a" * 64),            # unknown kind
+    ("dry-run", "/p", "A" * 64),              # bad checksum
+    ("dry-run", "/p", "a" * 63),
+    ("dry-run", "/p"),                        # wrong arg count
+])
+def test_helper_refuses_bad_arguments_before_ready(args):
+    res = _helper(*args, stdin="go\n")
+    assert res.returncode == 2
+    assert res.stdout == ""
+
+
+def test_helper_refuses_a_symlink(cache):
+    prepared = _prepared(cache)
+    link = cache / "v9.9.9-beta" / "link.pkg"
+    os.symlink(prepared.path, link)
+    assert _helper("dry-run", str(link), prepared.sha256, stdin="go\n").returncode == 2
+
+
+def test_helper_is_executable_and_matches_the_policy():
+    assert os.access(HELPER, os.X_OK)
+    policy = open(os.path.join(os.path.dirname(HELPER), "com.bdingle.dzll.install-update.policy")).read()
+    assert ui.HELPER_PATH in policy
+    assert "auth_admin" in policy and "<allow_active>yes" not in policy
+
+
+@pytest.mark.parametrize("code,tail,status", [
+    (126, "", ui.CANCELLED),
+    # KDE: Cancel on the prompt is 127 "Not authorized", not 126.
+    (127, "Error executing command as another user: Not authorized\n\nThis incident has been reported.\n",
+     ui.CANCELLED),
+    (127, "Error executing command as another user: No authentication agent found.\n", ui.NO_AGENT),
+    (2, "install-update: package not found\n", ui.FAILED),
+])
+def test_refusal_classification(code, tail, status):
+    assert ui._classify_refusal(code, tail) == status
+
+
+@pytest.fixture
+def direct(cache, monkeypatch):
+    monkeypatch.setenv(ui.TEST_HELPER_ENV, os.path.abspath(HELPER))
+    monkeypatch.setenv(ui.TEST_RUNNER_ENV, "direct")
+
+
+def test_session_direct_dry_run_protocol(cache, direct, monkeypatch):
+    # "direct" with the dry-run kind: the real helper, no pkexec, no install.
+    prepared = up.PreparedUpdate("v9.9.9-beta", "rpm", _prepared(cache).path, _prepared(cache).sha256)
+    session = ui.ApprovalSession(prepared)
+    monkeypatch.setattr(session, "mode", "direct")
+    real_argv = session._argv
+    monkeypatch.setattr(session, "_argv", lambda: [*real_argv()[:1], "dry-run", *real_argv()[2:]])
+    assert session.wait_for_approval() is None
+    assert session.approved
+    outcome = session.proceed()
+    assert outcome.status == ui.INSTALLED and outcome.exit_code == 0
+    log = (cache / "install.log").read_text()
+    assert log.startswith("$ ") and "dry run, nothing installed" in log
+
+
+def test_session_abort_installs_nothing(cache, direct, monkeypatch):
+    session = ui.ApprovalSession(_prepared(cache))
+    real_argv = session._argv
+    monkeypatch.setattr(session, "_argv", lambda: [*real_argv()[:1], "dry-run", *real_argv()[2:]])
+    assert session.wait_for_approval() is None
+    session.abort()
+    assert "closed without confirming; nothing installed" in (cache / "install.log").read_text()
+    assert session.proceed().status == ui.FAILED  # nothing left to proceed
+
+
+def test_session_package_changed_after_approval(cache, direct, monkeypatch):
+    prepared = _prepared(cache)
+    session = ui.ApprovalSession(prepared)
+    real_argv = session._argv
+    monkeypatch.setattr(session, "_argv", lambda: [*real_argv()[:1], "dry-run", *real_argv()[2:]])
+    assert session.wait_for_approval() is None
+    with open(prepared.path, "ab") as fh:
+        fh.write(b"x")
+    assert session.proceed().status == ui.FILE_CHANGED
+
+
+class FakePkexec:
+    """Popen stand-in: pkexec exiting before the helper said "ready"."""
+
+    def __init__(self, code, stderr_text=""):
+        self.code, self.stderr_text, self.argv = code, stderr_text, None
+
+    def __call__(self, argv, *, stdin, stdout, stderr, **_kw):
+        import io
+        self.argv = argv
+        stderr.write(self.stderr_text)
+        stderr.flush()
+        proc = type("P", (), {})()
+        proc.stdout = io.StringIO("")
+        proc.stdin = io.StringIO()
+        proc.wait = lambda timeout=None: self.code
+        proc.poll = lambda: self.code
+        return proc
+
+
+@pytest.mark.parametrize("code,text,status", [
+    (126, "", ui.CANCELLED),
+    (127, "Error executing command as another user: Not authorized\n", ui.CANCELLED),
+    (127, "Error executing command as another user: No authentication agent found.\n", ui.NO_AGENT),
+])
+def test_session_prompt_refused_keeps_dzll_open(cache, monkeypatch, code, text, status):
+    monkeypatch.setenv(ui.TEST_HELPER_ENV, os.path.abspath(HELPER))
+    prepared = _prepared(cache, "deb")
+    fake = FakePkexec(code, text)
+    outcome = ui.ApprovalSession(prepared).wait_for_approval(popen=fake)
+    assert outcome.status == status
+    assert fake.argv == ["/usr/bin/pkexec", os.path.abspath(HELPER), "deb", prepared.path, prepared.sha256]
+
+
+def test_session_without_pkexec_or_helper(cache, monkeypatch):
+    prepared = _prepared(cache)
+    monkeypatch.setenv(ui.TEST_HELPER_ENV, str(cache / "no-such-helper"))
+    assert ui.ApprovalSession(prepared).wait_for_approval().status == ui.NO_HELPER
+    monkeypatch.setenv(ui.TEST_HELPER_ENV, os.path.abspath(HELPER))
+    monkeypatch.setattr(ui.shutil, "which", lambda n: None)
+    assert ui.ApprovalSession(prepared).wait_for_approval().status == ui.NO_PKEXEC
+
+
+def test_session_refuses_a_changed_or_outside_package(cache, tmp_path, monkeypatch):
+    monkeypatch.setenv(ui.TEST_HELPER_ENV, os.path.abspath(HELPER))
+    prepared = _prepared(cache)
+    with open(prepared.path, "ab") as fh:
+        fh.write(b"x")
+    assert ui.ApprovalSession(prepared).wait_for_approval().status == ui.FILE_CHANGED
     outside = tmp_path / "elsewhere.rpm"
     outside.write_bytes(b"data")
-    prepared = up.PreparedUpdate("v9.9.9-beta", "rpm", str(outside), hashlib.sha256(b"data").hexdigest())
-    assert ui.run_install(prepared, run=FakeRun(), notify=lambda: None).status == ui.FILE_CHANGED
+    other = up.PreparedUpdate("v9.9.9-beta", "rpm", str(outside), hashlib.sha256(b"data").hexdigest())
+    assert ui.ApprovalSession(other).wait_for_approval().status == ui.FILE_CHANGED
 
 
-def test_install_refuses_a_symlinked_package(cache, tmp_path):
-    real = cache / "v9.9.9-beta" / "real.rpm"
-    real.write_bytes(b"data")
-    link = cache / "v9.9.9-beta" / "link.rpm"
-    os.symlink(real, link)
-    prepared = up.PreparedUpdate("v9.9.9-beta", "rpm", str(link), hashlib.sha256(b"data").hexdigest())
-    assert ui.run_install(prepared, run=FakeRun(), notify=lambda: None).status == ui.FILE_CHANGED
-
-
-def test_install_without_pkexec(cache, monkeypatch):
-    monkeypatch.setattr(ui.shutil, "which", lambda n: None if n == "pkexec" else f"/usr/bin/{n}")
-    run = FakeRun()
-    assert ui.run_install(_prepared(cache), run=run, notify=lambda: None).status == ui.NO_PKEXEC
-    assert run.calls == []
-
-
-def test_dry_run_and_direct_test_runners(cache, monkeypatch):
+def test_session_dry_run_uses_the_helper_dry_run_kind(cache, monkeypatch):
+    monkeypatch.setenv(ui.TEST_HELPER_ENV, os.path.abspath(HELPER))
     monkeypatch.setenv(ui.TEST_RUNNER_ENV, "dry-run")
-    run = FakeRun()
-    assert ui.run_install(_prepared(cache), run=run, notify=lambda: None).status == ui.DRY_RUN
-    assert run.calls == [["/usr/bin/pkexec", "/usr/bin/true"]]
-
-    monkeypatch.setenv(ui.TEST_RUNNER_ENV, "direct")
-    run = FakeRun(126)
     prepared = _prepared(cache)
-    assert ui.run_install(prepared, run=run, notify=lambda: None).status == ui.FAILED  # no pkexec codes
-    assert run.calls == [["/usr/bin/dnf", "install", "-y", prepared.path]]
-
-
-def test_install_never_raises(cache):
-    def boom(*_a, **_k):
-        raise subprocess.TimeoutExpired("dnf", 1)
-    outcome = ui.run_install(_prepared(cache), run=boom, notify=lambda: None)
-    assert outcome.status == ui.FAILED and outcome.exit_code is None
-    assert "TimeoutExpired" in (cache / "install.log").read_text()
+    fake = FakePkexec(126)
+    ui.ApprovalSession(prepared).wait_for_approval(popen=fake)
+    assert fake.argv[1:3] == [os.path.abspath(HELPER), "dry-run"]
 
 
 def test_result_is_written_and_taken_once(cache):

@@ -48,6 +48,8 @@ Flatpak Steam is unsupported.
 %pyproject_install
 
 install -Dm644 com.bdingle.dzll.desktop %{buildroot}%{_datadir}/applications/com.bdingle.dzll.desktop
+install -Dm755 packaging/linux/install-update %{buildroot}%{_libexecdir}/dzll-launcher/install-update
+install -Dm644 packaging/linux/com.bdingle.dzll.install-update.policy %{buildroot}%{_datadir}/polkit-1/actions/com.bdingle.dzll.install-update.policy
 install -Dm644 src/dzll_launcher/images/com.bdingle.dzll.png %{buildroot}%{_datadir}/icons/hicolor/512x512/apps/com.bdingle.dzll.png
 install -Dm644 LICENSE %{buildroot}%{_licensedir}/%{name}/LICENSE
 install -Dm644 src/dzll_launcher/a2s/LICENSE %{buildroot}%{_licensedir}/%{name}/python-a2s-LICENSE
@@ -61,6 +63,9 @@ install -Dm644 src/dzll_launcher/native/linux_x86_64/NOTICE %{buildroot}%{_licen
 %license %{_licensedir}/%{name}/steamworks-sdk-1.65-NOTICE
 %{_bindir}/dzll_launcher
 %{_datadir}/applications/com.bdingle.dzll.desktop
+%dir %{_libexecdir}/dzll-launcher
+%{_libexecdir}/dzll-launcher/install-update
+%{_datadir}/polkit-1/actions/com.bdingle.dzll.install-update.policy
 %{_datadir}/icons/hicolor/512x512/apps/com.bdingle.dzll.png
 %{python3_sitelib}/dzll_launcher
 %{python3_sitelib}/dzll_launcher-*.dist-info

@@ -43,6 +43,10 @@ package() {
 
   install -Dm644 com.bdingle.dzll.desktop \
     "$pkgdir/usr/share/applications/com.bdingle.dzll.desktop"
+  install -Dm755 packaging/linux/install-update \
+    "$pkgdir/usr/libexec/dzll-launcher/install-update"
+  install -Dm644 packaging/linux/com.bdingle.dzll.install-update.policy \
+    "$pkgdir/usr/share/polkit-1/actions/com.bdingle.dzll.install-update.policy"
   install -Dm644 src/dzll_launcher/images/com.bdingle.dzll.png \
     "$pkgdir/usr/share/icons/hicolor/512x512/apps/com.bdingle.dzll.png"
 

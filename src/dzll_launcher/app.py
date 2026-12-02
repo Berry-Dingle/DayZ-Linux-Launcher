@@ -38,8 +38,8 @@ class DZLLApp(Gtk.Application):
         super().__init__(application_id=APP_ID)
         self.window = None
         self.restart_requested = False
-        # A verified update package to install after shutdown, before the
-        # relaunch (update_install).
+        # An approved update install to run after shutdown, before the
+        # relaunch (update_install.ApprovalSession).
         self.pending_update_install = None
         self._startup_failure_window = None
         self._startup_failed = False
@@ -48,10 +48,10 @@ class DZLLApp(Gtk.Application):
         self.restart_requested = True
         self.quit()
 
-    def request_update_install(self, prepared):
-        """Close DZLL, install ``prepared`` once shutdown is complete, then
-        relaunch."""
-        self.pending_update_install = prepared
+    def request_update_install(self, session):
+        """Close DZLL; once shutdown is complete the approved install
+        (``update_install.ApprovalSession``) runs, then DZLL relaunches."""
+        self.pending_update_install = session
         self.request_restart()
 
     def quit(self):

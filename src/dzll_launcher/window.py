@@ -5447,15 +5447,16 @@ class DZLLWindow(Gtk.ApplicationWindow):
             return "a Server Companion import or delete is running"
         return ""
 
-    def begin_update_install(self, prepared) -> bool:
-        """Close DZLL and install ``prepared`` once shutdown is complete."""
+    def begin_update_install(self, session) -> bool:
+        """Close DZLL; the approved install (``update_install.ApprovalSession``)
+        runs once shutdown is complete."""
         if self.update_install_blocker():
             return False
         app = self.get_application()
         request = getattr(app, "request_update_install", None)
         if not callable(request):
             return False
-        request(prepared)
+        request(session)
         return True
 
     def _on_update_ui_visibility_changed(self, visible: bool):
