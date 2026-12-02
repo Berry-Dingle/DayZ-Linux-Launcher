@@ -119,3 +119,21 @@ def test_update_title_is_teal_larger_and_scoped():
     block = css.split(".dzll-app-root .update-title", 1)[1].split("}", 1)[0]
     assert "color: @dzll_mod_focus;" in block
     assert "font-size: 1.3em;" in block
+
+
+def test_card_only_offers_strictly_newer_versions():
+    from types import SimpleNamespace
+
+    from dzll_launcher import config
+    from dzll_launcher.update_ui import UpdateUI
+
+    def shown(tag):
+        win = SimpleNamespace(_update_info={"tag": tag}, settings={}, _update_card_dismissed=False)
+        ui = UpdateUI(win)
+        ui._set_visible = lambda show: None
+        return ui.maybe_show(ignore_suppression=True)
+
+    assert shown("v99.0.0-beta")
+    assert not shown(config.APP_VERSION)      # same version
+    assert not shown("v0.4.2-beta")           # older: never a downgrade
+    assert not shown("not-a-version")

@@ -5722,9 +5722,6 @@ class DZLLWindow(Gtk.ApplicationWindow):
             elif state == "latest":
                 self._update_info = None
                 set_status("You have the latest version")
-            elif state == "no_stable_release":
-                self._update_info = None
-                set_status("No stable release available yet")
             else:
                 set_status("Could not check for updates")
             return False

@@ -8,7 +8,8 @@ APP_ID = "com.bdingle.dzll"
 # ----------------------------
 APP_VERSION = "v0.6.0-beta"
 RELEASES_URL = "https://github.com/Berry-Dingle/DayZ-Linux-Launcher/releases"
-GITHUB_LATEST_API = "https://api.github.com/repos/Berry-Dingle/DayZ-Linux-Launcher/releases/latest"
+# The release list includes pre-releases ("releases/latest" ignores them).
+GITHUB_RELEASES_API = "https://api.github.com/repos/Berry-Dingle/DayZ-Linux-Launcher/releases?per_page=20"
 
 # ----------------------------
 # WINDOW (LOCKED)

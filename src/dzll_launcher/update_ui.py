@@ -10,7 +10,8 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk, Gio
 
-from .config import APP_VERSION, RELEASES_URL
+from .config import RELEASES_URL
+from .update_check import is_newer_release
 from .settings import save_settings
 from .ui_row import attach_pointer_cursor
 
@@ -190,9 +191,9 @@ class UpdateUI:
             if not ignore_suppression and tag == str(self._win.settings.get("skipped_release_tag", "") or "").strip():
                 return False
 
-            if str(APP_VERSION).strip() in ("", "dev"):
-                return False
-            if tag == str(APP_VERSION).strip():
+            # Only a strictly newer version: never offer an equal or older
+            # release (also covers "dev" and unparseable versions).
+            if not is_newer_release(tag):
                 return False
 
             # NOTE: dismissed_release_tag is no longer used for hiding.

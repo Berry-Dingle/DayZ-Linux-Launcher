@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from dzll_launcher import desktop_integration, steam_global_players, storage, update_check
-from dzll_launcher.config import APP_VERSION, DEAD_MAX_FAILS, GITHUB_LATEST_API, RELEASES_URL, STEAM_CURRENT_PLAYERS_URL
+from dzll_launcher.config import APP_VERSION, DEAD_MAX_FAILS, GITHUB_RELEASES_API, RELEASES_URL, STEAM_CURRENT_PLAYERS_URL
 from dzll_launcher.steam_global_players import SteamGlobalPlayersPoller
 
 NOW = 1_800_000_000
@@ -71,7 +71,7 @@ class Response:
 
 @pytest.fixture
 def network(monkeypatch):
-    state = {"result": {"tag_name": " v9.9.9 ", "html_url": " https://example.invalid/r "}, "requests": []}
+    state = {"result": [{"tag_name": " v9.9.9 ", "html_url": " https://example.invalid/r "}], "requests": []}
     for name in ("DZLL_TEST_UPDATE_TAG", "DZLL_TEST_UPDATE_URL", "DZLL_FORCE_LATEST_TAG"):
         monkeypatch.delenv(name, raising=False)
 
@@ -98,17 +98,20 @@ def test_startup_check_fetches_records_and_reports_release(network):
     info, saves = startup(settings)
 
     assert info == {"tag": "v9.9.9", "url": "https://example.invalid/r"}
-    assert network["requests"] == [(GITHUB_LATEST_API, "DZLL", 3.0)]
+    assert network["requests"] == [(GITHUB_RELEASES_API, "DZLL", 3.0)]
     assert saves == [{"last_update_check_ts": NOW, "latest_release_tag": "v9.9.9",
                       "latest_release_url": "https://example.invalid/r"}]
 
 
 def test_startup_check_uses_cached_release_within_a_day(network):
-    info, saves = startup({"last_update_check_ts": NOW - 100, "latest_release_tag": "v5"})
+    info, saves = startup({"last_update_check_ts": NOW - 100, "latest_release_tag": "v5.0.0"})
 
-    assert info == {"tag": "v5", "url": RELEASES_URL}
+    assert info == {"tag": "v5.0.0", "url": RELEASES_URL}
     assert network["requests"] == [] and saves == []
     assert startup({"last_update_check_ts": NOW - 100}) == (None, [])
+    # A cached release that is not newer than this build is never offered.
+    assert startup({"last_update_check_ts": NOW - 100, "latest_release_tag": APP_VERSION}) == (None, [])
+    assert startup({"last_update_check_ts": NOW - 100, "latest_release_tag": "v0.1.0-beta"}) == (None, [])
 
 
 def test_startup_check_failure_records_empty_release_and_leaves_info(network):
@@ -138,13 +141,24 @@ def manual():
 def test_manual_check_states(network):
     assert manual()[0] == ("available", "v9.9.9", "https://example.invalid/r")
 
-    network["result"] = {"tag_name": APP_VERSION}
+    network["result"] = [{"tag_name": APP_VERSION}]
     assert manual()[0] == ("latest", "", "")
 
-    network["result"] = urllib.error.HTTPError(GITHUB_LATEST_API, 404, "missing", {}, None)
-    assert manual() == (("no_stable_release", "", ""), [])
+    # An older release is never offered as an update.
+    network["result"] = [{"tag_name": "v0.4.2-beta"}]
+    assert manual()[0] == ("latest", "", "")
 
-    network["result"] = urllib.error.HTTPError(GITHUB_LATEST_API, 500, "error", {}, None)
+    # No published releases at all.
+    network["result"] = []
+    assert manual()[0] == ("latest", "", "")
+
+    network["result"] = urllib.error.HTTPError(GITHUB_RELEASES_API, 404, "missing", {}, None)
+    assert manual() == (("failed", "", ""), [])
+
+    network["result"] = urllib.error.HTTPError(GITHUB_RELEASES_API, 500, "error", {}, None)
+    assert manual() == (("failed", "", ""), [])
+
+    network["result"] = {"message": "rate limited"}  # not a list
     assert manual() == (("failed", "", ""), [])
 
     network["result"] = b"{not json"
@@ -156,6 +170,37 @@ def test_manual_check_records_successful_lookup(network):
 
     assert saves == [{"last_update_check_ts": NOW, "latest_release_tag": "v9.9.9",
                       "latest_release_url": "https://example.invalid/r"}]
+
+
+def test_version_parsing_and_ordering():
+    pv = update_check.parse_version
+    assert pv("v0.6.0-beta") == (0, 6, 0, 1, 0)
+    assert pv("0.6.0") == (0, 6, 0, 3, 0)
+    assert pv("v0.6.0-rc-2") == (0, 6, 0, 2, 2)
+    assert pv("v1.0.0-RC.1") == (1, 0, 0, 2, 1)
+    for bad in ("", None, "dev", "v0.6", "v0.6.0-preview", "latest", "v0.6.0-beta-extra"):
+        assert pv(bad) is None
+    newer = update_check.is_newer_release
+    assert newer("v0.6.1-beta", "v0.6.0-beta")
+    assert newer("v0.6.0", "v0.6.0-beta")          # final beats its beta
+    assert newer("v0.6.0-rc-1", "v0.6.0-beta")
+    assert newer("v0.10.0-beta", "v0.9.0-beta")    # numeric, not text, order
+    assert not newer("v0.6.0-beta", "v0.6.0-beta")
+    assert not newer("v0.5.0-beta", "v0.6.0-beta")  # never a downgrade
+    assert not newer("v0.6.0-beta", "dev")
+    assert not newer("garbage", "v0.6.0-beta")
+
+
+def test_newest_release_is_chosen_from_the_list(network):
+    network["result"] = [
+        {"tag_name": "v9.8.0-beta", "html_url": "https://example.invalid/980"},
+        {"tag_name": "v9.10.0-beta", "html_url": "https://example.invalid/9100", "prerelease": True},
+        {"tag_name": "v9.11.0-beta", "html_url": "https://example.invalid/draft", "draft": True},
+        {"tag_name": "nightly-build", "html_url": "https://example.invalid/n"},
+        "junk",
+    ]
+    # Pre-releases count; drafts and unparseable tags do not.
+    assert manual()[0] == ("available", "v9.10.0-beta", "https://example.invalid/9100")
 
 
 # ---------------------------------------------------------------- global players
