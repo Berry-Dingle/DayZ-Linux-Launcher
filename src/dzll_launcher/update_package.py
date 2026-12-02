@@ -41,9 +41,9 @@ from .update_check import is_newer_release, parse_version
 
 UPDATES_DIR = os.path.join(CACHE_DIR, "updates")
 
-# Files the updater may keep in UPDATES_DIR besides one pending tag folder
-# (the install result is written there in the install phase).
-_KEPT_FILES = frozenset({"result.json"})
+# Files the updater keeps in UPDATES_DIR besides one pending tag folder:
+# the last install outcome and its package-manager log.
+_KEPT_FILES = frozenset({"result.json", "install.log"})
 
 KIND_RPM = "rpm"
 KIND_DEB = "deb"

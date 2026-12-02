@@ -200,6 +200,7 @@ from .background_prepare import (
     BackgroundPreparationRuntime,
     BackgroundServerPreparationSnapshot,
     SingleServerBackgroundPreparation,
+    PreparationOperationState,
     preparation_operation_gate,
     prepare_server_mods_without_joining,
 )
@@ -225,6 +226,7 @@ from .desktop_integration import ensure_user_desktop_integration
 from .steam_global_players import SteamGlobalPlayersPoller
 from .update_check import manual_update_check, startup_update_info
 from . import update_package as update_package_module
+from . import update_install as update_install_module
 from . import server_companion_audio, server_companion_state
 from .local_connectivity import (
     IncidentVerdict,
@@ -600,6 +602,11 @@ class DZLLWindow(Gtk.ApplicationWindow):
         # Update check state
         self._update_info = None
         self._update_card_dismissed = False
+        # Outcome of an update install from the previous run, shown once.
+        try:
+            self._update_result = update_install_module.take_result()
+        except Exception:
+            self._update_result = None
         self._server_db_update_inflight = False
         # Restart-schedule seeds from the server DB (runtime only; see
         # restart_seed.py). Replaced whole by the DB workers after each read.
@@ -5418,6 +5425,38 @@ class DZLLWindow(Gtk.ApplicationWindow):
             body=result.notice_body or "",
             backup_path=str(result.backup_path) if result.backup_path else None,
         )
+
+    def update_install_blocker(self) -> str:
+        """Why DZLL must not close for an update install right now, or ""."""
+        try:
+            if (
+                shared_join_preparation_busy(self)
+                or preparation_operation_gate(self).state is not PreparationOperationState.IDLE
+            ):
+                return "a join or mod preparation is running"
+        except Exception:
+            return "a join or mod preparation is running"
+        mods = getattr(getattr(self, "_settings_ui", None), "_mods_mgr_overlay", None)
+        if mods is not None and any(
+            bool(getattr(mods, name, False))
+            for name in ("_mod_operation_running", "_mod_operation_pending", "_batch_unsubscribe_running")
+        ):
+            return "a Mod Manager operation is running"
+        transfer = getattr(self, "companion_learning_transfer", None)
+        if transfer is not None and bool(getattr(transfer, "_busy", False)):
+            return "a Server Companion import or delete is running"
+        return ""
+
+    def begin_update_install(self, prepared) -> bool:
+        """Close DZLL and install ``prepared`` once shutdown is complete."""
+        if self.update_install_blocker():
+            return False
+        app = self.get_application()
+        request = getattr(app, "request_update_install", None)
+        if not callable(request):
+            return False
+        request(prepared)
+        return True
 
     def _on_update_ui_visibility_changed(self, visible: bool):
         coordinator = getattr(self, "_startup_presentation", None)

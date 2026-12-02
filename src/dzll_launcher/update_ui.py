@@ -11,11 +11,21 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import GLib, Gtk, Gio, Pango
 
-from . import update_package
+from . import update_install, update_package
+from .config import APP_VERSION
 from .config import RELEASES_URL
 from .update_check import is_newer_release
 from .settings import save_settings
 from .ui_row import attach_pointer_cursor
+
+
+# Countdown before DZLL closes to install, so the text can be read and the
+# install cancelled.
+INSTALL_COUNTDOWN_SECONDS = 12
+INSTALL_COUNTDOWN_TICK_MS = 1000
+# Labels every action button is sized to fit, so all buttons in every card
+# state have the same width.
+_BUTTON_WIDTH_LABELS = ("SKIP THIS VERSION", "REMIND ME LATER", "INSTALL AND RESTART", "OPEN RELEASE PAGE")
 
 
 class UpdateUI:
@@ -28,13 +38,17 @@ class UpdateUI:
         self.progress_bar: Gtk.ProgressBar | None = None
         self.command_lbl: Gtk.Label | None = None
         self.btn_row: Gtk.Box | None = None
-        # "offer", "checking", "downloading", "ready" or "error".
+        # "offer", "checking", "downloading", "installing", "waiting",
+        # "manual", "error" or "result".
         self.state = "offer"
         self.prepared: update_package.PreparedUpdate | None = None
+        # Text the COPY COMMAND button copies.
+        self._command_text = ""
         self._cancel: threading.Event | None = None
         # Bumped on every start/cancel so late worker callbacks are ignored.
         self._generation = 0
         self._last_progress_draw = 0.0
+        self._uniform_button_width = 0
 
     def build(self, overlay: Gtk.Overlay) -> Gtk.Revealer:
         scrim = Gtk.Box()
@@ -151,6 +165,7 @@ class UpdateUI:
             nxt = child.get_next_sibling()
             row.remove(child)
             child = nxt
+        width = self._button_width()
         for label, callback, suggested in specs:
             btn = Gtk.Button(label=label)
             if suggested:
@@ -158,7 +173,28 @@ class UpdateUI:
             btn.set_can_focus(False)
             attach_pointer_cursor(btn)
             btn.connect("clicked", callback)
+            if width > 0:
+                btn.set_size_request(width, -1)
             row.append(btn)
+
+    def _button_width(self) -> int:
+        """Natural width of the widest action label, so a lone OK or COPY
+        COMMAND button matches the three offer buttons."""
+        if self._uniform_button_width > 0 or self.btn_row is None:
+            return self._uniform_button_width
+        widest = 0
+        for label in _BUTTON_WIDTH_LABELS:
+            probe = Gtk.Button(label=label)
+            probe.add_css_class("suggested-action")
+            self.btn_row.append(probe)
+            try:
+                _minimum, natural, _mb, _nb = probe.measure(Gtk.Orientation.HORIZONTAL, -1)
+                widest = max(widest, int(natural))
+            finally:
+                self.btn_row.remove(probe)
+        if widest > 0 and self.btn_row.get_root() is not None:
+            self._uniform_button_width = widest  # styles apply once rooted
+        return widest
 
     def _offer_buttons(self):
         return [
@@ -242,6 +278,7 @@ class UpdateUI:
                     return
                 post(self._on_downloading, tag)
                 prepared = update_package.prepare_update(tag, target, progress=on_progress, cancel=cancel)
+                ready = (prepared, target)
             except update_package.UpdateCancelled:
                 return
             except update_package.UpdateError as exc:
@@ -250,7 +287,7 @@ class UpdateUI:
             except Exception:
                 post(self._on_failed, "The update could not be downloaded.")
                 return
-            post(self._on_ready, prepared)
+            post(self._on_ready, *ready)
 
         self._submit(worker)
 
@@ -266,7 +303,7 @@ class UpdateUI:
             self._cancel.set()
         self._cancel = None
         self._generation += 1
-        if self.state in ("checking", "downloading"):
+        if self.state in ("checking", "downloading", "installing"):
             self._show_offer()
 
     def _on_ineligible(self, _reason: str):
@@ -294,17 +331,154 @@ class UpdateUI:
                 f"Downloading version {tag}: {done / 1048576:.1f} of {total / 1048576:.1f} MB"
             )
 
-    def _on_ready(self, prepared):
+    def _on_ready(self, prepared, target):
         self._cancel = None
         self.prepared = prepared
+        if not getattr(target, "pkexec_available", False):
+            # No system approval prompt available: the user installs it.
+            self._show_manual(
+                "Update Ready To Install",
+                f"Version {prepared.tag} was downloaded and verified.\n"
+                "Install it by running this command in a terminal:",
+                prepared.manual_command,
+            )
+            return
+        self.install_now()
+
+    def install_now(self, *_args):
+        """Close DZLL and install, unless something must finish first."""
+        prepared = self.prepared
+        if prepared is None:
+            return
+        blocker = self._blocker()
+        if blocker:
+            self._show_waiting(prepared, blocker)
+            return
+        self._generation += 1
+        generation = self._generation
+        remaining = [int(INSTALL_COUNTDOWN_SECONDS)]
         self._show_state(
-            "ready",
+            "installing",
+            "Installing Update",
+            self._countdown_text(remaining[0]),
+            [("CANCEL", self.cancel_update, False)],
+        )
+
+        def tick():
+            if generation != self._generation or self.state != "installing":
+                return False
+            remaining[0] -= 1
+            if remaining[0] > 0:
+                if self.update_sub_lbl:
+                    self.update_sub_lbl.set_text(self._countdown_text(remaining[0]))
+                return True
+            hand_off()
+            return False
+
+        def hand_off():
+            blocker_now = self._blocker()
+            if blocker_now:
+                self._show_waiting(prepared, blocker_now)
+                return False
+            begin = getattr(self._win, "begin_update_install", None)
+            if not callable(begin) or not begin(prepared):
+                self._show_waiting(prepared, self._blocker() or "DZLL is busy")
+            return False
+
+        GLib.timeout_add(INSTALL_COUNTDOWN_TICK_MS, tick)
+
+    @staticmethod
+    def _countdown_text(seconds: int) -> str:
+        unit = "second" if seconds == 1 else "seconds"
+        return (
+            f"DZLL will close in {seconds} {unit} to install the update.\n"
+            "Your system will ask you to approve the install, then DZLL reopens."
+        )
+
+    def _blocker(self) -> str:
+        check = getattr(self._win, "update_install_blocker", None)
+        try:
+            return str(check() or "") if callable(check) else ""
+        except Exception:
+            return "DZLL is busy"
+
+    def _show_waiting(self, prepared, blocker: str):
+        self._show_state(
+            "waiting",
             "Update Ready To Install",
             f"Version {prepared.tag} was downloaded and verified.\n"
-            "Install it by running this command in a terminal:",
-            [("COPY COMMAND", self.copy_install_command, True)],
-            command=prepared.manual_command,
+            f"It can be installed when {blocker} has finished.",
+            [("INSTALL AND RESTART", self.install_now, True)],
         )
+
+    def _show_manual(self, title: str, subtitle: str, command: str):
+        self._command_text = command
+        self._show_state(
+            "manual",
+            title,
+            subtitle,
+            [("COPY COMMAND", self.copy_install_command, True)],
+            command=command,
+        )
+
+    # ----------------------------
+    # Result of the last install (shown once after the relaunch)
+    # ----------------------------
+    def show_result(self, record: dict) -> bool:
+        tag = str(record.get("tag") or "").strip()
+        command = str(record.get("command") or "").strip()
+        status = update_install.result_status(record)
+        log = str(record.get("log_path") or "").strip()
+        retry = [("TRY AGAIN", self._retry_from_result, True), ("CLOSE", self.close_for_session, False)]
+        self._win._update_info = {"tag": tag, "url": RELEASES_URL}
+        if status == update_install.INSTALLED:
+            self._show_state(
+                "result",
+                "DZLL Has Been Updated",
+                f"You are now running version {APP_VERSION}.",
+                [("OK", self.close_for_session, True)],
+            )
+        elif status == update_install.DRY_RUN:
+            self._show_state(
+                "result",
+                "Test Install Finished",
+                "Dry run: the approval prompt was shown but nothing was installed.",
+                [("OK", self.close_for_session, True)],
+            )
+        elif status == update_install.CANCELLED:
+            self._show_state(
+                "result",
+                "Update Not Installed",
+                f"The install was not approved. You are still on version {APP_VERSION}.",
+                retry,
+            )
+        elif status == update_install.FILE_CHANGED:
+            self._show_state(
+                "result",
+                "Update Not Installed",
+                "The downloaded update changed before it could be installed, so it was not used.",
+                retry,
+            )
+        elif status in (update_install.NO_AGENT, update_install.NOT_AUTHORIZED, update_install.NO_PKEXEC):
+            self._show_manual(
+                "Update Not Installed",
+                "Your system could not approve the install.\n"
+                "Install it by running this command in a terminal:",
+                command,
+            )
+        else:
+            details = f"\nDetails: {log}" if log else ""
+            self._show_manual(
+                "Update Failed",
+                f"The package manager reported an error.{details}\n"
+                "You can install it by running this command in a terminal:",
+                command,
+            )
+        return True
+
+    def _retry_from_result(self, *_args):
+        self.state = "offer"
+        self.start_update()
 
     def _on_failed(self, message: str):
         self._cancel = None
@@ -319,10 +493,10 @@ class UpdateUI:
         )
 
     def copy_install_command(self, *_args):
-        if self.prepared is None:
+        if not self._command_text:
             return
         try:
-            self._win.get_display().get_clipboard().set(self.prepared.manual_command)
+            self._win.get_display().get_clipboard().set(self._command_text)
         except Exception:
             pass
 
@@ -347,7 +521,7 @@ class UpdateUI:
             callback(bool(show))
 
     def close_for_session(self, *_args):
-        if self.state in ("checking", "downloading"):
+        if self.state in ("checking", "downloading", "installing"):
             self.cancel_update()
         try:
             self._win._update_card_dismissed = True
@@ -385,6 +559,14 @@ class UpdateUI:
 
     def maybe_show(self, ignore_suppression: bool = False):
         try:
+            # The outcome of the previous run's install comes first, once.
+            record = getattr(self._win, "_update_result", None)
+            if isinstance(record, dict):
+                self._win._update_result = None
+                self.show_result(record)
+                self._set_visible(True)
+                return True
+
             if not isinstance(self._win._update_info, dict):
                 return False
 
@@ -412,8 +594,8 @@ class UpdateUI:
 
             # A download or a ready update for this version keeps its state.
             ready_tag = self.prepared.tag if self.prepared is not None else ""
-            busy = self.state in ("checking", "downloading")
-            if not busy and not (self.state == "ready" and ready_tag == tag):
+            busy = self.state in ("checking", "downloading", "installing")
+            if not busy and not (self.state in ("waiting", "manual") and ready_tag == tag):
                 self._show_offer()
             self._set_visible(True)
             return True

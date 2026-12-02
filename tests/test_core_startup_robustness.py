@@ -178,6 +178,9 @@ def isolated_window_state(tmp_path, monkeypatch):
     ):
         monkeypatch.setattr(storage, name, str(config_dir / filename))
     monkeypatch.setattr(storage, "CACHE_DIR", str(cache_dir))
+    # Update packages and install results stay in the fixture.
+    from dzll_launcher import update_package
+    monkeypatch.setattr(update_package, "UPDATES_DIR", str(cache_dir / "updates"))
     monkeypatch.setattr(
         window_module,
         "COMPANION_RESTART_LEARNING_PATH",

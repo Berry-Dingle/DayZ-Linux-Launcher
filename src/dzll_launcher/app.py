@@ -12,6 +12,7 @@ from gi.repository import GLib, Gtk
 from .config import APP_ID
 from .window import DZLLWindow
 from .startup_perf import log_startup_phase
+from . import update_install
 
 logger = logging.getLogger(__name__)
 
@@ -37,12 +38,21 @@ class DZLLApp(Gtk.Application):
         super().__init__(application_id=APP_ID)
         self.window = None
         self.restart_requested = False
+        # A verified update package to install after shutdown, before the
+        # relaunch (update_install).
+        self.pending_update_install = None
         self._startup_failure_window = None
         self._startup_failed = False
 
     def request_restart(self):
         self.restart_requested = True
         self.quit()
+
+    def request_update_install(self, prepared):
+        """Close DZLL, install ``prepared`` once shutdown is complete, then
+        relaunch."""
+        self.pending_update_install = prepared
+        self.request_restart()
 
     def quit(self):
         try:
@@ -227,6 +237,10 @@ def main():
     app = DZLLApp()
     original_argv = list(sys.argv)
     status = app.run(original_argv)
+    if app.restart_requested and app.pending_update_install is not None:
+        # DZLL has fully shut down: nothing of it runs while the package
+        # manager replaces its files.
+        update_install.install_pending_update(app.pending_update_install)
     if app.restart_requested:
         args = original_argv[1:]
         if Path(original_argv[0]).name == "__main__.py":

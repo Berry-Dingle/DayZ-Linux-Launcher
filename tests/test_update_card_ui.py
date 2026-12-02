@@ -3,6 +3,7 @@
 import time
 
 import gi
+import pytest
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Graphene", "1.0")
@@ -172,8 +173,8 @@ def test_update_card_download_states(isolated_window_state, monkeypatch):
         assert opened == [True]
         assert ui.state == "offer"
 
-        # Eligible: download, then the ready state with the manual command.
-        target = update_package.InstallTarget("rpm", 45, True)
+        # Eligible but no approval prompt (no pkexec): the manual command.
+        target = update_package.InstallTarget("rpm", 45, False)
         monkeypatch.setattr(update_ui_module.update_package, "detect_install", lambda: target)
         prepared = update_package.PreparedUpdate("v9.9.9-beta", "rpm", "/c/u/v9.9.9-beta/p.rpm", "0" * 64)
 
@@ -184,14 +185,14 @@ def test_update_card_download_states(isolated_window_state, monkeypatch):
         monkeypatch.setattr(update_ui_module.update_package, "prepare_update", prepare)
         ui.start_update()
         _settle(0.3)
-        assert ui.state == "ready"
+        assert ui.state == "manual"
         assert _labels(ui) == ["COPY COMMAND"]
         assert ui.command_lbl.get_visible()
         assert ui.command_lbl.get_text() == "sudo dnf install /c/u/v9.9.9-beta/p.rpm"
         assert not ui.progress_bar.get_visible()
-        # Showing the card again keeps the ready state for the same version.
+        # Showing the card again keeps that state for the same version.
         assert ui.maybe_show(ignore_suppression=True)
-        assert ui.state == "ready"
+        assert ui.state == "manual"
 
         # Failure: message, retry and the release page.
         def fail(*_a, **_k):
@@ -203,6 +204,155 @@ def test_update_card_download_states(isolated_window_state, monkeypatch):
         assert ui.update_sub_lbl.get_text() == "The download failed (HTTP 500)."
         assert _labels(ui) == ["TRY AGAIN", "OPEN RELEASE PAGE"]
         assert not ui.command_lbl.get_visible()
+    finally:
+        _close_window(app, win)
+
+
+def _eligible(monkeypatch, ui_module, handed):
+    from dzll_launcher import update_package
+
+    target = update_package.InstallTarget("deb", None, True)
+    prepared = update_package.PreparedUpdate("v9.9.9-beta", "deb", "/c/p.deb", "0" * 64)
+    monkeypatch.setattr(ui_module.update_package, "detect_install", lambda: target)
+    monkeypatch.setattr(ui_module.update_package, "prepare_update", lambda *a, **k: prepared)
+    monkeypatch.setattr(ui_module, "INSTALL_COUNTDOWN_TICK_MS", 10)
+    return prepared
+
+
+def test_update_is_one_click_download_then_install(isolated_window_state, monkeypatch):
+    from dzll_launcher import update_ui as update_ui_module
+
+    app = _new_app()
+    win = window_module.DZLLWindow(app)
+    try:
+        handed = []
+        monkeypatch.setattr(app, "request_update_install", lambda p: handed.append(p))
+        ui, _opened = _sync_card(monkeypatch, win)
+        prepared = _eligible(monkeypatch, update_ui_module, handed)
+        assert ui.update_sub_lbl.get_text() == "Version v9.9.9-beta can be downloaded via the button below."
+        assert _labels(ui) == ["UPDATE", "REMIND ME LATER", "SKIP THIS VERSION"]
+
+        ticks = []
+        real = ui._countdown_text
+        monkeypatch.setattr(ui, "_countdown_text", lambda n: ticks.append(n) or real(n))
+        monkeypatch.setattr(update_ui_module, "INSTALL_COUNTDOWN_TICK_MS", 100)
+        ui.start_update()
+        _settle(0.03)
+        assert ui.state == "installing"
+        assert ui.update_title_lbl.get_text() == "Installing Update"
+        assert ui.update_sub_lbl.get_text() == (
+            "DZLL will close in 12 seconds to install the update.\n"
+            "Your system will ask you to approve the install, then DZLL reopens."
+        )
+        assert _labels(ui) == ["CANCEL"]
+        _settle(1.6)
+        assert ticks == list(range(12, 0, -1))  # a visible countdown before closing
+        assert handed == [prepared]  # DZLL closes; app installs after shutdown
+    finally:
+        _close_window(app, win)
+
+
+def test_update_waits_while_dzll_is_busy(isolated_window_state, monkeypatch):
+    from dzll_launcher import update_ui as update_ui_module
+
+    app = _new_app()
+    win = window_module.DZLLWindow(app)
+    try:
+        handed = []
+        monkeypatch.setattr(app, "request_update_install", lambda p: handed.append(p))
+        ui, _opened = _sync_card(monkeypatch, win)
+        prepared = _eligible(monkeypatch, update_ui_module, handed)
+        busy = ["a join or mod preparation is running"]
+        monkeypatch.setattr(win, "update_install_blocker", lambda: busy[0])
+
+        ui.start_update()
+        _settle(0.3)
+        assert ui.state == "waiting"
+        assert _labels(ui) == ["INSTALL AND RESTART"]
+        assert "when a join or mod preparation is running has finished" in ui.update_sub_lbl.get_text()
+        assert handed == []
+
+        busy[0] = ""
+        _buttons(ui.btn_row)[0].emit("clicked")
+        _settle(0.3)
+        assert handed == [prepared]
+    finally:
+        _close_window(app, win)
+
+
+def test_update_install_can_be_cancelled_while_closing(isolated_window_state, monkeypatch):
+    from dzll_launcher import update_ui as update_ui_module
+
+    app = _new_app()
+    win = window_module.DZLLWindow(app)
+    try:
+        handed = []
+        monkeypatch.setattr(app, "request_update_install", lambda p: handed.append(p))
+        ui, _opened = _sync_card(monkeypatch, win)
+        _eligible(monkeypatch, update_ui_module, handed)
+        monkeypatch.setattr(update_ui_module, "INSTALL_COUNTDOWN_TICK_MS", 100)
+        ui.start_update()
+        _settle(0.05)
+        assert ui.state == "installing"
+        ui.cancel_update()
+        _settle(0.4)
+        assert ui.state == "offer"
+        assert handed == []
+    finally:
+        _close_window(app, win)
+
+
+def test_window_update_install_blocker(isolated_window_state):
+    from types import SimpleNamespace
+
+    app = _new_app()
+    win = window_module.DZLLWindow(app)
+    try:
+        assert win.update_install_blocker() == ""
+        lease = window_module.preparation_operation_gate(win).try_acquire("foreground_join")
+        assert win.update_install_blocker() == "a join or mod preparation is running"
+        window_module.preparation_operation_gate(win).release(lease)
+        assert win.update_install_blocker() == ""
+        win._settings_ui._mods_mgr_overlay = SimpleNamespace(_batch_unsubscribe_running=True)
+        assert win.update_install_blocker() == "a Mod Manager operation is running"
+        win._settings_ui._mods_mgr_overlay = None
+        win.companion_learning_transfer._busy = True
+        assert win.update_install_blocker() == "a Server Companion import or delete is running"
+        assert not win.begin_update_install(object())
+        win.companion_learning_transfer._busy = False
+    finally:
+        _close_window(app, win)
+
+
+@pytest.mark.parametrize("status,tag,title,labels,command", [
+    ("installed", "v0.0.1", "DZLL Has Been Updated", ["OK"], False),
+    ("installed", "v99.0.0", "Update Failed", ["COPY COMMAND"], True),  # still old version
+    ("dry_run", "v99.0.0", "Test Install Finished", ["OK"], False),
+    ("cancelled", "v99.0.0", "Update Not Installed", ["TRY AGAIN", "CLOSE"], False),
+    ("file_changed", "v99.0.0", "Update Not Installed", ["TRY AGAIN", "CLOSE"], False),
+    ("no_agent", "v99.0.0", "Update Not Installed", ["COPY COMMAND"], True),
+    ("not_authorized", "v99.0.0", "Update Not Installed", ["COPY COMMAND"], True),
+    ("no_pkexec", "v99.0.0", "Update Not Installed", ["COPY COMMAND"], True),
+    ("failed", "v99.0.0", "Update Failed", ["COPY COMMAND"], True),
+])
+def test_install_result_is_shown_once_after_relaunch(isolated_window_state, status, tag, title, labels, command):
+    import json
+
+    updates = isolated_window_state["cache"] / "updates"
+    updates.mkdir()
+    (updates / "result.json").write_text(json.dumps({
+        "tag": tag, "status": status, "command": "sudo apt install /p.deb",
+        "log_path": "/c/install.log",
+    }))
+    app = _new_app()
+    win = window_module.DZLLWindow(app)
+    try:
+        assert not (updates / "result.json").exists()  # read once
+        assert win.update_ui.maybe_show()
+        assert win.update_ui.update_title_lbl.get_text() == title
+        assert _labels(win.update_ui) == labels
+        assert win.update_ui.command_lbl.get_visible() is command
+        assert win._update_result is None
     finally:
         _close_window(app, win)
 
@@ -221,6 +371,7 @@ def test_update_card_cancel_ignores_the_late_result(isolated_window_state, monke
         def prepare(tag, tgt, *, progress, cancel):
             seen["cancel"] = cancel
             return update_package.PreparedUpdate(tag, "deb", "/p.deb", "0" * 64)
+        monkeypatch.setattr(app, "request_update_install", lambda p: seen.setdefault("handed", p))
         monkeypatch.setattr(update_ui_module.update_package, "prepare_update", prepare)
         # The worker finishes, but the user cancels before its result is applied.
         ui.start_update()
@@ -231,6 +382,7 @@ def test_update_card_cancel_ignores_the_late_result(isolated_window_state, monke
         assert seen["cancel"].is_set()
         assert ui.state == "offer"
         assert ui.prepared is None
+        assert "handed" not in seen
     finally:
         _close_window(app, win)
 
@@ -239,3 +391,26 @@ def test_update_command_style_is_scoped_monospace():
     css = styles.get_app_css("#56575a", 220, "#717171").decode("utf-8")
     block = css.split(".dzll-app-root .update-command", 1)[1].split("}", 1)[0]
     assert "font-family: monospace;" in block
+
+
+def test_every_card_button_has_the_same_size(isolated_window_state):
+    app = _new_app()
+    win = window_module.DZLLWindow(app)
+    try:
+        win.set_default_size(1200, 800)
+        win.present()
+        win._update_info = {"tag": "v9.9.9-beta", "url": "https://example.invalid"}
+        ui = win.update_ui
+        assert ui.maybe_show(ignore_suppression=True)
+        _settle(0.5)
+        offer = {(b.get_width(), b.get_height()) for b in _buttons(ui.btn_row)}
+        assert len(offer) == 1
+        ui.show_result({"tag": "v0.0.1", "status": "installed"})
+        _settle(0.3)
+        ok = [(b.get_width(), b.get_height()) for b in _buttons(ui.btn_row)]
+        assert ok == list(offer)
+        ui._show_waiting(type("P", (), {"tag": "v9.9.9-beta"})(), "x")
+        _settle(0.3)
+        assert [(b.get_width(), b.get_height()) for b in _buttons(ui.btn_row)] == list(offer)
+    finally:
+        _close_window(app, win)
