@@ -37,10 +37,10 @@ class UpdateUI:
         revealer.set_transition_type(Gtk.RevealerTransitionType.SLIDE_DOWN)
         revealer.set_transition_duration(180)
         revealer.set_halign(Gtk.Align.CENTER)
-        revealer.set_valign(Gtk.Align.START)
+        # Vertically centred over the window; still slides down into place.
+        revealer.set_valign(Gtk.Align.CENTER)
         revealer.set_hexpand(False)
         revealer.set_vexpand(False)
-        revealer.set_margin_top(10)
 
         card = self._build_update_card()
         revealer.set_child(card)
@@ -101,6 +101,9 @@ class UpdateUI:
         btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         btn_row.set_halign(Gtk.Align.CENTER)
         btn_row.set_valign(Gtk.Align.CENTER)
+        # Same width for every action button (the row sets the same height).
+        btn_row.set_homogeneous(True)
+        btn_row.set_margin_top(15)
 
         dl_btn = Gtk.Button(label="UPDATE")
         dl_btn.add_css_class("suggested-action")

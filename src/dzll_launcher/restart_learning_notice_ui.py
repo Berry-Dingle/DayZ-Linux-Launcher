@@ -41,6 +41,10 @@ class RestartLearningNoticeUI:
         self.revealer.set_transition_duration(180)
         self.revealer.set_halign(Gtk.Align.CENTER)
         self.revealer.set_valign(Gtk.Align.CENTER)
+        # A crossfade revealer keeps its full size while hidden, so it must
+        # not catch the pointer then: it would block hover and clicks on any
+        # centred card beneath it (the update card).
+        self.revealer.set_can_target(False)
         self.revealer.set_child(self._build_card())
         overlay.add_overlay(self.revealer)
         return self.revealer
@@ -128,11 +132,13 @@ class RestartLearningNoticeUI:
         self.path_label.set_visible(bool(path))
         self.copy_button.set_visible(bool(path))
         self.scrim.set_visible(True)
+        self.revealer.set_can_target(True)
         self.revealer.set_reveal_child(True)
         return True
 
     def hide(self, *_args):
         self.revealer.set_reveal_child(False)
+        self.revealer.set_can_target(False)
         self.scrim.set_visible(False)
         callback = getattr(self._win, "_on_restart_learning_notice_hidden", None)
         if callable(callback):

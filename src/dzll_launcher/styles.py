@@ -2134,10 +2134,12 @@ def get_app_css(
           border-radius: 10px;
           padding: 50px 20px;
         }}
-        .update-title {{
-          color: @dzll_text_primary;
+        /* Scoped under the app root so the colour outranks
+           ".dzll-app-root label". */
+        .dzll-app-root .update-title {{
+          color: @dzll_mod_focus;
           font-weight: 700;
-          font-size: 1.05em;
+          font-size: 1.3em;
         }}
 
         /* Learning notice and learning confirmation cards use the standard
