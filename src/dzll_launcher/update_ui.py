@@ -4,12 +4,14 @@
 # Update toast / banner UI extracted from main.py with zero behavior changes,
 # except: SKIP THIS VERSION persists the current tag, REMIND is 24h persisted.
 
+import threading
 import time
 
 import gi
 gi.require_version("Gtk", "4.0")
-from gi.repository import Gtk, Gio
+from gi.repository import GLib, Gtk, Gio, Pango
 
+from . import update_package
 from .config import RELEASES_URL
 from .update_check import is_newer_release
 from .settings import save_settings
@@ -23,6 +25,16 @@ class UpdateUI:
         self.revealer: Gtk.Revealer | None = None
         self.update_title_lbl: Gtk.Label | None = None
         self.update_sub_lbl: Gtk.Label | None = None
+        self.progress_bar: Gtk.ProgressBar | None = None
+        self.command_lbl: Gtk.Label | None = None
+        self.btn_row: Gtk.Box | None = None
+        # "offer", "checking", "downloading", "ready" or "error".
+        self.state = "offer"
+        self.prepared: update_package.PreparedUpdate | None = None
+        self._cancel: threading.Event | None = None
+        # Bumped on every start/cancel so late worker callbacks are ignored.
+        self._generation = 0
+        self._last_progress_draw = 0.0
 
     def build(self, overlay: Gtk.Overlay) -> Gtk.Revealer:
         scrim = Gtk.Box()
@@ -99,34 +111,227 @@ class UpdateUI:
         self.update_sub_lbl.set_justify(Gtk.Justification.CENTER)
         card.append(self.update_sub_lbl)
 
+        self.progress_bar = Gtk.ProgressBar()
+        self.progress_bar.add_css_class("update-progress")
+        self.progress_bar.set_margin_start(40)
+        self.progress_bar.set_margin_end(40)
+        self.progress_bar.set_visible(False)
+        card.append(self.progress_bar)
+
+        self.command_lbl = Gtk.Label(label="")
+        self.command_lbl.add_css_class("update-command")
+        self.command_lbl.set_selectable(True)
+        self.command_lbl.set_wrap(True)
+        self.command_lbl.set_wrap_mode(Pango.WrapMode.CHAR)  # long paths
+        self.command_lbl.set_xalign(0.5)
+        self.command_lbl.set_justify(Gtk.Justification.CENTER)
+        self.command_lbl.set_visible(False)
+        card.append(self.command_lbl)
+
         btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         btn_row.set_halign(Gtk.Align.CENTER)
         btn_row.set_valign(Gtk.Align.CENTER)
         # Same width for every action button (the row sets the same height).
         btn_row.set_homogeneous(True)
         btn_row.set_margin_top(15)
-
-        dl_btn = Gtk.Button(label="UPDATE")
-        dl_btn.add_css_class("suggested-action")
-        dl_btn.set_can_focus(False)
-        attach_pointer_cursor(dl_btn)
-        dl_btn.connect("clicked", self.open_update_url)
-        btn_row.append(dl_btn)
-
-        later_btn = Gtk.Button(label="REMIND ME LATER")
-        later_btn.set_can_focus(False)
-        attach_pointer_cursor(later_btn)
-        later_btn.connect("clicked", self.remind_later)
-        btn_row.append(later_btn)
-
-        skip_btn = Gtk.Button(label="SKIP THIS VERSION")
-        skip_btn.set_can_focus(False)
-        attach_pointer_cursor(skip_btn)
-        skip_btn.connect("clicked", self.skip_this_version)
-        btn_row.append(skip_btn)
-
+        self.btn_row = btn_row
         card.append(btn_row)
+        self._set_buttons(self._offer_buttons())
         return card
+
+    # ----------------------------
+    # Buttons per state
+    # ----------------------------
+    def _set_buttons(self, specs):
+        row = self.btn_row
+        if row is None:
+            return
+        child = row.get_first_child()
+        while child is not None:
+            nxt = child.get_next_sibling()
+            row.remove(child)
+            child = nxt
+        for label, callback, suggested in specs:
+            btn = Gtk.Button(label=label)
+            if suggested:
+                btn.add_css_class("suggested-action")
+            btn.set_can_focus(False)
+            attach_pointer_cursor(btn)
+            btn.connect("clicked", callback)
+            row.append(btn)
+
+    def _offer_buttons(self):
+        return [
+            ("UPDATE", self.start_update, True),
+            ("REMIND ME LATER", self.remind_later, False),
+            ("SKIP THIS VERSION", self.skip_this_version, False),
+        ]
+
+    def _tag(self) -> str:
+        return str((self._win._update_info or {}).get("tag") or "").strip()
+
+    def _show_state(self, state: str, title: str, subtitle: str, buttons,
+                    *, progress: bool = False, command: str = ""):
+        self.state = state
+        if self.update_title_lbl:
+            self.update_title_lbl.set_text(title)
+        if self.update_sub_lbl:
+            self.update_sub_lbl.set_text(subtitle)
+        if self.progress_bar:
+            self.progress_bar.set_visible(progress)
+            if progress:
+                self.progress_bar.set_fraction(0.0)
+        if self.command_lbl:
+            self.command_lbl.set_text(command)
+            self.command_lbl.set_visible(bool(command))
+        self._set_buttons(buttons)
+
+    def _show_offer(self):
+        tag = self._tag()
+        self._show_state(
+            "offer",
+            "A New Version Of DZLL Is Available:",
+            f"Version {tag} can be downloaded via the button below.",
+            self._offer_buttons(),
+        )
+
+    # ----------------------------
+    # Download
+    # ----------------------------
+    def start_update(self, *_args):
+        """UPDATE: download and verify the package when DZLL was installed
+        from its own package, otherwise open the release page."""
+
+        tag = self._tag()
+        if not tag or self.state in ("checking", "downloading"):
+            return
+        self._generation += 1
+        generation = self._generation
+        cancel = threading.Event()
+        self._cancel = cancel
+        self.prepared = None
+        self._show_state(
+            "checking",
+            "Preparing Update",
+            "Checking how DZLL is installed\u2026",
+            [("CANCEL", self.cancel_update, False)],
+            progress=True,
+        )
+        if self.progress_bar:
+            self.progress_bar.pulse()
+
+        def post(fn, *args):
+            def apply():
+                if generation == self._generation:
+                    fn(*args)
+                return False
+            GLib.idle_add(apply)
+
+        def on_progress(done: int, total: int):
+            now = time.monotonic()
+            if done < total and now - self._last_progress_draw < 0.1:
+                return
+            self._last_progress_draw = now
+            post(self._on_progress, tag, done, total)
+
+        def worker():
+            try:
+                target = update_package.detect_install()
+                if isinstance(target, update_package.Ineligible):
+                    post(self._on_ineligible, target.reason)
+                    return
+                post(self._on_downloading, tag)
+                prepared = update_package.prepare_update(tag, target, progress=on_progress, cancel=cancel)
+            except update_package.UpdateCancelled:
+                return
+            except update_package.UpdateError as exc:
+                post(self._on_failed, str(exc))
+                return
+            except Exception:
+                post(self._on_failed, "The update could not be downloaded.")
+                return
+            post(self._on_ready, prepared)
+
+        self._submit(worker)
+
+    def _submit(self, worker):
+        executor = getattr(self._win, "_update_executor", None)
+        if executor is not None:
+            executor.submit(worker)
+        else:
+            threading.Thread(target=worker, name="dzll-update-download", daemon=True).start()
+
+    def cancel_update(self, *_args):
+        if self._cancel is not None:
+            self._cancel.set()
+        self._cancel = None
+        self._generation += 1
+        if self.state in ("checking", "downloading"):
+            self._show_offer()
+
+    def _on_ineligible(self, _reason: str):
+        # Not installed from a DZLL package: keep the old behaviour.
+        self._cancel = None
+        self._show_offer()
+        self.open_update_url()
+
+    def _on_downloading(self, tag: str):
+        self._show_state(
+            "downloading",
+            "Downloading Update",
+            f"Downloading version {tag}\u2026",
+            [("CANCEL", self.cancel_update, False)],
+            progress=True,
+        )
+
+    def _on_progress(self, tag: str, done: int, total: int):
+        if self.state != "downloading":
+            return
+        if self.progress_bar and total > 0:
+            self.progress_bar.set_fraction(min(1.0, done / total))
+        if self.update_sub_lbl:
+            self.update_sub_lbl.set_text(
+                f"Downloading version {tag}: {done / 1048576:.1f} of {total / 1048576:.1f} MB"
+            )
+
+    def _on_ready(self, prepared):
+        self._cancel = None
+        self.prepared = prepared
+        self._show_state(
+            "ready",
+            "Update Ready To Install",
+            f"Version {prepared.tag} was downloaded and verified.\n"
+            "Install it by running this command in a terminal:",
+            [("COPY COMMAND", self.copy_install_command, True)],
+            command=prepared.manual_command,
+        )
+
+    def _on_failed(self, message: str):
+        self._cancel = None
+        self._show_state(
+            "error",
+            "Update Failed",
+            message,
+            [
+                ("TRY AGAIN", self.start_update, True),
+                ("OPEN RELEASE PAGE", self.open_update_url, False),
+            ],
+        )
+
+    def copy_install_command(self, *_args):
+        if self.prepared is None:
+            return
+        try:
+            self._win.get_display().get_clipboard().set(self.prepared.manual_command)
+        except Exception:
+            pass
+
+    def shutdown(self):
+        """Stop a running download (window shutdown)."""
+        if self._cancel is not None:
+            self._cancel.set()
+        self._cancel = None
+        self._generation += 1
 
     def open_update_url(self, *_args):
         url = str((self._win._update_info or {}).get("url") or RELEASES_URL).strip() or RELEASES_URL
@@ -142,6 +347,8 @@ class UpdateUI:
             callback(bool(show))
 
     def close_for_session(self, *_args):
+        if self.state in ("checking", "downloading"):
+            self.cancel_update()
         try:
             self._win._update_card_dismissed = True
         except Exception:
@@ -203,10 +410,11 @@ class UpdateUI:
             if not ignore_suppression and remind_after and int(time.time()) < remind_after:
                 return False
 
-            if self.update_title_lbl:
-                self.update_title_lbl.set_text("A New Version Of DZLL Is Available:")
-            if self.update_sub_lbl:
-                self.update_sub_lbl.set_text(f"Version {tag} can be downloaded via the button below.")
+            # A download or a ready update for this version keeps its state.
+            ready_tag = self.prepared.tag if self.prepared is not None else ""
+            busy = self.state in ("checking", "downloading")
+            if not busy and not (self.state == "ready" and ready_tag == tag):
+                self._show_offer()
             self._set_visible(True)
             return True
         except Exception:

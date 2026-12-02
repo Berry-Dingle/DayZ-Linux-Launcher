@@ -2164,6 +2164,13 @@ def get_app_css(
           color: @dzll_text_secondary;
           opacity: 1;
         }}
+        .dzll-app-root .update-command {{
+          font-family: monospace;
+          color: @dzll_text_primary;
+          background: alpha(@dzll_border, 0.35);
+          border-radius: 6px;
+          padding: 8px 10px;
+        }}
         
         .issues-emoji {{ font-size: 24px; }}
         

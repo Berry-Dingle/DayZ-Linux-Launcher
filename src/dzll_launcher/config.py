@@ -10,6 +10,10 @@ APP_VERSION = "v0.6.0-beta"
 RELEASES_URL = "https://github.com/Berry-Dingle/DayZ-Linux-Launcher/releases"
 # The release list includes pre-releases ("releases/latest" ignores them).
 GITHUB_RELEASES_API = "https://api.github.com/repos/Berry-Dingle/DayZ-Linux-Launcher/releases?per_page=20"
+# One release by tag, with its assets (in-app update download).
+GITHUB_RELEASE_BY_TAG_API = "https://api.github.com/repos/Berry-Dingle/DayZ-Linux-Launcher/releases/tags/{tag}"
+# Every downloadable asset URL must start with this.
+GITHUB_RELEASE_DOWNLOAD_PREFIX = "https://github.com/Berry-Dingle/DayZ-Linux-Launcher/releases/download/"
 
 # ----------------------------
 # WINDOW (LOCKED)

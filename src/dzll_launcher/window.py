@@ -224,6 +224,7 @@ from .status_refresh_controller import StatusRefreshController, StatusRefreshWid
 from .desktop_integration import ensure_user_desktop_integration
 from .steam_global_players import SteamGlobalPlayersPoller
 from .update_check import manual_update_check, startup_update_info
+from . import update_package as update_package_module
 from . import server_companion_audio, server_companion_state
 from .local_connectivity import (
     IncidentVerdict,
@@ -2645,6 +2646,13 @@ class DZLLWindow(Gtk.ApplicationWindow):
             if getattr(self, "_discord", None):
                 self._discord.clear()
                 self._discord.disconnect()
+        except Exception:
+            pass
+
+        try:
+            update_ui = getattr(self, "update_ui", None)
+            if update_ui is not None:
+                update_ui.shutdown()
         except Exception:
             pass
 
@@ -5591,6 +5599,12 @@ class DZLLWindow(Gtk.ApplicationWindow):
             worker_start_ns = time.monotonic_ns() if PERF_LOG_ENABLED else 0
             if PERF_LOG_ENABLED:
                 log_startup_phase(self._startup_perf_origin_ns, "db_worker_start", worker_start_ns)
+            try:
+                # Remove downloaded update packages that are installed or
+                # superseded (keeps one pending, newer update).
+                update_package_module.cleanup_update_cache()
+            except Exception:
+                pass
             try:
                 update_info = startup_update_info(self.settings, save_settings=save_settings)
                 if update_info is not None:
