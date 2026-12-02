@@ -32,6 +32,38 @@ Fedora package. Distribution package installation is preferred where available;
 the source installation steps below are for users installing from a source
 archive.
 
+### 🔐 Release signing key
+
+Every release from v0.6.0 includes `SHA256SUMS.asc`, a signature of
+`SHA256SUMS` made with the DZLL release signing key:
+
+> **DZLL Release Signing** (Ed25519)
+>
+> **Fingerprint: `77FC FE27 CEFB 4BC4 024B  C6AD 46D9 8116 BBFF 886A`**
+
+DZLL's in-app updater checks this signature itself and refuses any update that
+is not signed by this key. To verify a manual download, put the downloaded
+packages, `SHA256SUMS` and `SHA256SUMS.asc` in one folder and run:
+
+```sh
+curl -LO https://raw.githubusercontent.com/Berry-Dingle/DayZ-Linux-Launcher/main/src/dzll_launcher/keys/dzll-release.gpg
+gpg --show-keys dzll-release.gpg
+gpgv --keyring ./dzll-release.gpg SHA256SUMS.asc SHA256SUMS
+sha256sum -c --ignore-missing SHA256SUMS
+```
+
+`gpg --show-keys` must print the fingerprint above (without the spaces), and
+`gpgv` must report `Good signature from "DZLL Release Signing"`. If the
+fingerprint ever differs, do not install the download.
+
+### 🔄 In-app updates
+
+From v0.6.0, when DZLL was installed from one of the packages above, the update
+notice installs new versions for you: DZLL downloads the right package, checks
+its signature and checksums, and your system asks you to approve the install.
+DZLL then closes, installs the update and reopens. Other installs (source, Fedora
+Atomic) open the release page instead.
+
 ## 🛠️ Source Install Guide (Step-by-Step)
 
 **Follow everything in order — do not skip steps.**

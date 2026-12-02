@@ -14,6 +14,11 @@ GITHUB_RELEASES_API = "https://api.github.com/repos/Berry-Dingle/DayZ-Linux-Laun
 GITHUB_RELEASE_BY_TAG_API = "https://api.github.com/repos/Berry-Dingle/DayZ-Linux-Launcher/releases/tags/{tag}"
 # Every downloadable asset URL must start with this.
 GITHUB_RELEASE_DOWNLOAD_PREFIX = "https://github.com/Berry-Dingle/DayZ-Linux-Launcher/releases/download/"
+# Primary-key fingerprint of the DZLL release signing key (40 hex digits).
+# SHA256SUMS must carry a valid signature from it (keys/dzll-release.gpg)
+# before any in-app install.  "DZLL Release Signing", Ed25519, created
+# 2026-12-02; private key held by the operator only.
+RELEASE_SIGNING_FINGERPRINT = "77FCFE27CEFB4BC4024BC6AD46D98116BBFF886A"
 
 # ----------------------------
 # WINDOW (LOCKED)

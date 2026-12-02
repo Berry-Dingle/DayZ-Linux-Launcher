@@ -15,6 +15,7 @@ depends=(
   'gtk4'
   'gdk-pixbuf2'
   'graphene'
+  'gnupg'
 )
 makedepends=(
   'python-build'
@@ -23,6 +24,7 @@ makedepends=(
   'python-setuptools'
 )
 optdepends=(
+  'polkit: one-click in-app updates'
   'ffmpeg: Server Companion alert audio playback via ffplay'
   'mpg123: fallback Server Companion alert audio playback'
 )

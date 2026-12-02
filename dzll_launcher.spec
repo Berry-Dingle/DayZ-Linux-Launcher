@@ -27,6 +27,8 @@ Requires:       python3-gobject
 Requires:       gtk4
 Requires:       gdk-pixbuf2
 Requires:       graphene
+# gpgv checks the release signature before an in-app update is installed.
+Requires:       gnupg2
 # END AUTO-DEPS
 # Fedora 45 builds require GTK 4.24 or newer; Fedora 44 keeps its GTK 4.22 series.
 %if 0%{?fedora} >= 45

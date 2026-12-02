@@ -24,7 +24,10 @@ Depends:
  gir1.2-gtk-4.0 (>= 4.14),
  gir1.2-gdkpixbuf-2.0,
  gir1.2-graphene-1.0,
- librsvg2-common
+ librsvg2-common,
+ gpgv
+Recommends:
+ pkexec
 Description: native Linux launcher for DayZ
  DZLL is a native Linux launcher for DayZ with Steam Client Workshop/UGC mod
  preparation. Native Steam is required;

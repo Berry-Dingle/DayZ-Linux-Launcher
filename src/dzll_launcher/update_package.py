@@ -24,6 +24,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import tempfile
 import threading
 import urllib.error
 import urllib.parse
@@ -36,6 +37,7 @@ from .config import (
     CACHE_DIR,
     GITHUB_RELEASE_BY_TAG_API,
     GITHUB_RELEASE_DOWNLOAD_PREFIX,
+    RELEASE_SIGNING_FINGERPRINT,
 )
 from .update_check import is_newer_release, parse_version
 
@@ -64,6 +66,13 @@ _ASSET_PATTERNS = {
     KIND_ARCH: r"dzll-launcher-\d+\.\d+\.\d+[^/]*-x86_64\.pkg\.tar\.zst",
 }
 CHECKSUMS_ASSET = "SHA256SUMS"
+SIGNATURE_ASSET = "SHA256SUMS.asc"
+
+# The release signing public key, shipped inside the package (binary
+# OpenPGP export, as gpgv requires), and its pinned fingerprint.
+RELEASE_KEYRING = os.path.join(os.path.dirname(os.path.abspath(__file__)), "keys", "dzll-release.gpg")
+SIGNING_FINGERPRINT = RELEASE_SIGNING_FINGERPRINT
+MAX_SIGNATURE_BYTES = 16 * 1024
 
 # Downloads may only be redirected to these HTTPS hosts.
 ALLOWED_HOSTS = frozenset({
@@ -84,6 +93,10 @@ _CHUNK = 64 * 1024
 TEST_FEED_ENV = "DZLL_TEST_UPDATE_FEED"
 TEST_KIND_ENV = "DZLL_TEST_UPDATE_INSTALL_KIND"
 TEST_FEDORA_ENV = "DZLL_TEST_UPDATE_FEDORA"
+# Honoured only together with TEST_FEED_ENV (a local test release): a test
+# signing key, so a mock release can be signed without the real key.
+TEST_KEYRING_ENV = "DZLL_TEST_UPDATE_KEYRING"
+TEST_FINGERPRINT_ENV = "DZLL_TEST_UPDATE_FINGERPRINT"
 
 
 class UpdateError(Exception):
@@ -258,8 +271,8 @@ def _asset(item: object, tag: str) -> ReleaseAsset | None:
     return ReleaseAsset(name, url, size, _digest_hex(item.get("digest")))
 
 
-def select_assets(release: dict, target: InstallTarget) -> tuple[ReleaseAsset, ReleaseAsset]:
-    """The package for ``target`` and the ``SHA256SUMS`` asset.
+def select_assets(release: dict, target: InstallTarget) -> tuple[ReleaseAsset, ReleaseAsset, ReleaseAsset]:
+    """The package for ``target``, ``SHA256SUMS`` and its signature.
 
     Raises ``UpdateError`` unless exactly one package matches the asset
     name contract.
@@ -269,12 +282,15 @@ def select_assets(release: dict, target: InstallTarget) -> tuple[ReleaseAsset, R
     pattern = _ASSET_PATTERNS[target.kind].format(fedora=int(target.fedora or 0))
     packages: list[ReleaseAsset] = []
     sums: ReleaseAsset | None = None
+    signature: ReleaseAsset | None = None
     for item in release.get("assets") or []:
         asset = _asset(item, tag)
         if asset is None:
             continue
         if asset.name == CHECKSUMS_ASSET:
             sums = asset
+        elif asset.name == SIGNATURE_ASSET:
+            signature = asset
         elif re.fullmatch(pattern, asset.name):
             packages.append(asset)
     if not packages:
@@ -285,7 +301,9 @@ def select_assets(release: dict, target: InstallTarget) -> tuple[ReleaseAsset, R
         raise UpdateError("This release has more than one matching package.")
     if sums is None:
         raise UpdateError("This release has no checksum file.")
-    return packages[0], sums
+    if signature is None:
+        raise UpdateError("This release is not signed.")
+    return packages[0], sums, signature
 
 
 # ---------------------------------------------------------------------------
@@ -392,6 +410,56 @@ def checksum_for(sums_text: str, name: str) -> str:
                 return ""  # listed twice: ambiguous
             found = match.group(1).lower()
     return found
+
+
+def _signing_key() -> tuple[str, str]:
+    """(keyring path, fingerprint) used to check release signatures."""
+
+    if _test_feed_dir():
+        keyring = os.environ.get(TEST_KEYRING_ENV, "").strip()
+        fingerprint = os.environ.get(TEST_FINGERPRINT_ENV, "").strip()
+        if keyring and fingerprint:
+            return keyring, fingerprint
+    return RELEASE_KEYRING, SIGNING_FINGERPRINT
+
+
+def verify_signature(sums: bytes, signature: bytes, run: Callable = _run) -> None:
+    """Check that ``sums`` carries a valid signature from the DZLL release
+    key.  Raises ``UpdateError`` otherwise (fails closed).
+
+    ``gpgv`` checks the detached signature against the keyring shipped in
+    the package only, with an empty temporary home; the signing key's
+    primary fingerprint must equal the pinned one.
+    """
+
+    keyring, fingerprint = _signing_key()
+    fingerprint = fingerprint.replace(" ", "").upper()
+    if not re.fullmatch(r"[0-9A-F]{40}", fingerprint) or not os.path.isfile(keyring):
+        raise UpdateError("This version of DZLL cannot check release signatures.")
+    gpgv = shutil.which("gpgv")
+    if gpgv is None:
+        raise UpdateError("The release signature cannot be checked: gpgv is not installed.")
+    with tempfile.TemporaryDirectory(prefix="dzll-gpgv-") as home:
+        os.chmod(home, 0o700)
+        sums_path = os.path.join(home, CHECKSUMS_ASSET)
+        sig_path = os.path.join(home, SIGNATURE_ASSET)
+        with open(sums_path, "wb") as handle:
+            handle.write(sums)
+        with open(sig_path, "wb") as handle:
+            handle.write(signature)
+        argv = [gpgv, "--homedir", home, "--status-fd", "1",
+                "--keyring", os.path.abspath(keyring), sig_path, sums_path]
+        try:
+            result = run(argv)
+        except Exception as exc:
+            raise UpdateError("The release signature could not be checked.") from exc
+    status = [line.split() for line in (result.stdout or "").splitlines()
+              if line.startswith("[GNUPG:] ")]
+    if any(len(fields) > 1 and fields[1] in ("REVKEYSIG", "BADSIG", "ERRSIG") for fields in status):
+        raise UpdateError("The release signature is not valid.")
+    signed_by = {fields[-1].upper() for fields in status if len(fields) > 2 and fields[1] == "VALIDSIG"}
+    if result.returncode != 0 or fingerprint not in signed_by:
+        raise UpdateError("The release signature is not valid.")
 
 
 def base_version(tag: str) -> str:
@@ -565,7 +633,7 @@ def prepare_update(
     if not is_newer_release(tag):
         raise UpdateError("This version is not newer than the one you have.")
     release = fetch_release(tag)
-    asset, sums_asset = select_assets(release, target)
+    asset, sums_asset, signature_asset = select_assets(release, target)
     if asset.size <= 0 or asset.size > MAX_PACKAGE_BYTES:
         raise UpdateError("The package is larger than expected.")
     if not asset.digest:
@@ -573,6 +641,11 @@ def prepare_update(
 
     sums = bytearray()
     _stream(sums_asset.url, max_bytes=MAX_CHECKSUMS_BYTES, sink=sums.extend, cancel=cancel, progress=None)
+    signature = bytearray()
+    _stream(signature_asset.url, max_bytes=MAX_SIGNATURE_BYTES, sink=signature.extend, cancel=cancel,
+            progress=None)
+    # Only checksums signed by the DZLL release key are trusted.
+    verify_signature(bytes(sums), bytes(signature))
     listed = checksum_for(sums.decode("utf-8", "replace"), asset.name)
     if not listed:
         raise UpdateError("The release checksum file does not list the package.")

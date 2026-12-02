@@ -36,6 +36,7 @@ RELEASE_NAMES = [
     "dzll_launcher-9.9.9-0.beta.fc44.src.rpm",
     "dzll-launcher-9.9.9-1-x86_64.pkg.tar.zst",
     "SHA256SUMS",
+    "SHA256SUMS.asc",
 ]
 
 
@@ -125,9 +126,10 @@ def test_detect_install_test_override(tools, monkeypatch):
     (up.InstallTarget("arch"), "dzll-launcher-9.9.9-1-x86_64.pkg.tar.zst"),
 ])
 def test_select_assets_per_install(target, name):
-    package, sums = up.select_assets(_release(), target)
+    package, sums, signature = up.select_assets(_release(), target)
     assert package.name == name
     assert sums.name == "SHA256SUMS"
+    assert signature.name == "SHA256SUMS.asc"
 
 
 def test_select_assets_never_picks_the_source_rpm():
@@ -141,8 +143,10 @@ def test_select_assets_missing_fedora_build():
         up.select_assets(_release(), up.InstallTarget("rpm", 46))
 
 
-def test_select_assets_requires_checksums_and_one_match():
+def test_select_assets_requires_checksums_signature_and_one_match():
     with pytest.raises(up.UpdateError, match="checksum"):
+        up.select_assets(_release([n for n in RELEASE_NAMES if n != "SHA256SUMS"]), up.InstallTarget("deb"))
+    with pytest.raises(up.UpdateError, match="not signed"):
         up.select_assets(_release(RELEASE_NAMES[:-1]), up.InstallTarget("deb"))
     names = RELEASE_NAMES + ["dzll-launcher_9.9.9.b1-1_amd64.deb"]
     with pytest.raises(up.UpdateError, match="more than one"):
@@ -222,8 +226,53 @@ def _meta_run(name="dzll-launcher", version="9.9.9~b0-1"):
     return run
 
 
+class _TestKey:
+    """A throwaway OpenPGP signing key in its own temporary GnuPG home."""
+
+    def __init__(self, home, name):
+        self.home = home
+        self.env = {**os.environ, "GNUPGHOME": str(home)}
+        self._gpg("--quick-generate-key", f"{name} <test@example.invalid>", "ed25519", "sign", "never")
+        listing = self._gpg("--with-colons", "--list-keys").stdout.decode()
+        self.fingerprint = next(line.split(":")[9] for line in listing.splitlines() if line.startswith("fpr:"))
+        self.keyring = home / "release.gpg"
+        self.keyring.write_bytes(self._gpg("--export", self.fingerprint).stdout)
+
+    def _gpg(self, *args, data=None):
+        return subprocess.run(["gpg", "--batch", "--pinentry-mode", "loopback", "--passphrase", "", *args],
+                              input=data, env=self.env, capture_output=True, check=True, timeout=60)
+
+    def sign(self, data: bytes) -> bytes:
+        return self._gpg("--detach-sign", "--armor", "-u", self.fingerprint, data=data).stdout
+
+    def close(self):
+        subprocess.run(["gpgconf", "--homedir", str(self.home), "--kill", "all"], capture_output=True)
+
+
+@pytest.fixture(scope="session")
+def keys(tmp_path_factory):
+    made = []
+    for name in ("DZLL Test Release", "Someone Else"):
+        home = tmp_path_factory.mktemp("gnupg")
+        os.chmod(home, 0o700)
+        made.append(_TestKey(home, name))
+    yield {"release": made[0], "other": made[1]}
+    for key in made:
+        key.close()
+
+
 @pytest.fixture
-def feed(tmp_path, monkeypatch):
+def release_key(keys, monkeypatch):
+    key = keys["release"]
+    monkeypatch.setattr(up, "RELEASE_KEYRING", str(key.keyring))
+    monkeypatch.setattr(up, "SIGNING_FINGERPRINT", key.fingerprint)
+    monkeypatch.delenv(up.TEST_KEYRING_ENV, raising=False)
+    monkeypatch.delenv(up.TEST_FINGERPRINT_ENV, raising=False)
+    return key
+
+
+@pytest.fixture
+def feed(tmp_path, monkeypatch, release_key):
     folder = tmp_path / "feed"
     folder.mkdir()
     cache = tmp_path / "cache" / "updates"
@@ -231,13 +280,16 @@ def feed(tmp_path, monkeypatch):
     monkeypatch.setenv(up.TEST_FEED_ENV, str(folder))
     data = os.urandom(300_000)
 
-    def write(*, package=data, sums_hash=None, digest=None, tag=TAG):
+    def write(*, package=data, sums_hash=None, digest=None, tag=TAG, signer=release_key, signature=None):
         (folder / DEB).write_bytes(package)
         sha = hashlib.sha256(data).hexdigest()
         (folder / "SHA256SUMS").write_text(f"{sums_hash or sha}  {DEB}\n")
+        sums = (folder / "SHA256SUMS").read_bytes()
+        (folder / "SHA256SUMS.asc").write_bytes(signature if signature is not None else signer.sign(sums))
         release = {"tag_name": tag, "draft": False, "assets": [
             _asset(DEB, data, tag=tag, digest=digest),
-            _asset("SHA256SUMS", (folder / "SHA256SUMS").read_bytes(), tag=tag),
+            _asset("SHA256SUMS", sums, tag=tag),
+            _asset("SHA256SUMS.asc", (folder / "SHA256SUMS.asc").read_bytes(), tag=tag),
         ]}
         (folder / "release.json").write_text(json.dumps(release))
     write()
@@ -369,3 +421,84 @@ def test_manual_install_commands_quote_the_path():
     assert up.manual_install_command("rpm", path) == "sudo dnf install '/home/a b/.cache/dzll/updates/v1.0.0/x.rpm'"
     assert up.manual_install_command("deb", "/p.deb") == "sudo apt install /p.deb"
     assert up.manual_install_command("arch", "/p.zst") == "sudo pacman -U /p.zst"
+
+
+# ---------------------------------------------------------------------------
+# Release signature (phase 4)
+# ---------------------------------------------------------------------------
+
+def test_signature_from_the_release_key_is_accepted(release_key):
+    sums = b"a" * 64 + b"  pkg.deb\n"
+    up.verify_signature(sums, release_key.sign(sums))
+
+
+def test_signature_from_another_key_is_refused(release_key, keys):
+    sums = b"a" * 64 + b"  pkg.deb\n"
+    with pytest.raises(up.UpdateError, match="not valid"):
+        up.verify_signature(sums, keys["other"].sign(sums))
+
+
+def test_changed_checksums_break_the_signature(release_key):
+    sums = b"a" * 64 + b"  pkg.deb\n"
+    signature = release_key.sign(sums)
+    with pytest.raises(up.UpdateError, match="not valid"):
+        up.verify_signature(b"b" * 64 + b"  pkg.deb\n", signature)
+
+
+def test_garbage_signature_is_refused(release_key):
+    with pytest.raises(up.UpdateError, match="not valid"):
+        up.verify_signature(b"x\n", b"-----BEGIN PGP SIGNATURE-----\nnope\n-----END PGP SIGNATURE-----\n")
+
+
+def test_fingerprint_must_match_the_pinned_one(release_key, keys, monkeypatch):
+    # The keyring holds the release key, but a different fingerprint is pinned.
+    monkeypatch.setattr(up, "SIGNING_FINGERPRINT", keys["other"].fingerprint)
+    sums = b"a" * 64 + b"  pkg.deb\n"
+    with pytest.raises(up.UpdateError, match="not valid"):
+        up.verify_signature(sums, release_key.sign(sums))
+
+
+def test_no_key_configured_fails_closed(release_key, monkeypatch, tmp_path):
+    sums = b"a" * 64 + b"  pkg.deb\n"
+    signature = release_key.sign(sums)
+    monkeypatch.setattr(up, "SIGNING_FINGERPRINT", "")
+    with pytest.raises(up.UpdateError, match="cannot check release signatures"):
+        up.verify_signature(sums, signature)
+    monkeypatch.setattr(up, "SIGNING_FINGERPRINT", release_key.fingerprint)
+    monkeypatch.setattr(up, "RELEASE_KEYRING", str(tmp_path / "missing.gpg"))
+    with pytest.raises(up.UpdateError, match="cannot check release signatures"):
+        up.verify_signature(sums, signature)
+
+
+def test_missing_gpgv_fails_closed(release_key, monkeypatch):
+    monkeypatch.setattr(up.shutil, "which", lambda name: None)
+    with pytest.raises(up.UpdateError, match="gpgv is not installed"):
+        up.verify_signature(b"x\n", b"sig")
+
+
+def test_shipped_configuration_until_the_key_exists():
+    # Without the real key, every in-app install is refused (fails closed).
+    from dzll_launcher import config
+    if not config.RELEASE_SIGNING_FINGERPRINT:
+        assert up.SIGNING_FINGERPRINT == ""
+    else:
+        assert len(config.RELEASE_SIGNING_FINGERPRINT.replace(" ", "")) == 40
+        assert os.path.isfile(up.RELEASE_KEYRING)
+
+
+def test_test_key_override_needs_a_test_feed(release_key, keys, monkeypatch, tmp_path):
+    monkeypatch.setenv(up.TEST_KEYRING_ENV, str(keys["other"].keyring))
+    monkeypatch.setenv(up.TEST_FINGERPRINT_ENV, keys["other"].fingerprint)
+    monkeypatch.delenv(up.TEST_FEED_ENV, raising=False)
+    sums = b"a" * 64 + b"  pkg.deb\n"
+    with pytest.raises(up.UpdateError):
+        up.verify_signature(sums, keys["other"].sign(sums))  # ignored without a feed
+    monkeypatch.setenv(up.TEST_FEED_ENV, str(tmp_path))
+    up.verify_signature(sums, keys["other"].sign(sums))
+
+
+def test_prepare_update_refuses_an_unsigned_or_foreign_signed_release(feed, keys):
+    feed["write"](signer=keys["other"])
+    with pytest.raises(up.UpdateError, match="signature is not valid"):
+        up.prepare_update(TAG, up.InstallTarget("deb"), run=_meta_run())
+    assert not any(p.is_file() for p in feed["cache"].rglob("*"))
