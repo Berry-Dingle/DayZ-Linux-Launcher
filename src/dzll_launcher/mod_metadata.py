@@ -20,7 +20,7 @@ from .config import CACHE_DIR
 MOD_METADATA_PATH = os.path.join(CACHE_DIR, "mod_metadata.json")
 SCHEMA_VERSION = 1
 MOD_DISPLAY_NAME_MAX_CHARS = 512
-_CLEARABLE_FIELDS = {"install_folder"}
+_CLEARABLE_FIELDS = {"install_folder", "last_used_at"}
 _MOD_METADATA_LOCK = threading.RLock()
 _MOD_METADATA_TRANSACTION = threading.local()
 logger = logging.getLogger(__name__)
@@ -528,5 +528,34 @@ def mark_mods_used(mod_ids: Iterable[int], *, names_by_id=None, used_at=None) ->
             entry["last_used_at"] = str(timestamp)
             entry["updated_at"] = str(timestamp)
             mods[key] = entry
+
+    _mutate_mod_metadata(mutate)
+
+
+def clear_mods_last_used(mod_ids: Iterable[int]) -> None:
+    """Forget the "Last Used" stamp of mods that were unsubscribed or removed.
+
+    A later resubscription then starts from "Never" instead of showing the
+    previous subscription's history. Other metadata (name, size) is kept.
+    """
+    keys = set()
+    for raw_mid in mod_ids or []:
+        try:
+            mid = int(raw_mid)
+        except Exception:
+            continue
+        if mid > 0:
+            keys.add(str(mid))
+    if not keys:
+        return
+
+    def mutate(data: dict) -> None:
+        mods = data.setdefault("mods", {})
+        for key in keys:
+            entry = mods.get(key)
+            if isinstance(entry, dict) and "last_used_at" in entry:
+                entry = dict(entry)
+                entry.pop("last_used_at", None)
+                mods[key] = entry
 
     _mutate_mod_metadata(mutate)

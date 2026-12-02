@@ -2807,7 +2807,7 @@ def _mark_metadata_deleted(mod_id: int) -> None:
             int(mod_id),
             subscribed=False,
             installed=False,
-            clear_fields=["install_folder"],
+            clear_fields=["install_folder", "last_used_at"],
         )
     except Exception as exc:
         eprint(f"[Steam UGC] Metadata cache delete update failed: {exc}")

@@ -34,7 +34,7 @@ from .steam_native import (
     resolve_steam_runtime_state,
 )
 from .workshop_mods import remove_dzll_symlinks_for_mod
-from .mod_metadata import clean_display_mod_name, load_mod_metadata
+from .mod_metadata import clean_display_mod_name, clear_mods_last_used, load_mod_metadata
 from .mod_name_resolver import resolve_best_mod_names
 
 logger = logging.getLogger(__name__)
@@ -175,6 +175,41 @@ def _format_mod_size(byte_count) -> str:
     if n >= gb:
         return f"{n / gb:.1f} GB"
     return f"{round(n / mb)} MB"
+
+
+def _unsubscribed_ids_with_last_used(metadata, local_ids, snapshot) -> list[int]:
+    """Mods whose "Last Used" stamp belongs to a subscription that has ended.
+
+    Only mods with no local Workshop folder that a complete, authenticated
+    native subscription list does not contain. An empty list is never proof
+    (native Steam can transiently report no subscriptions during handoff).
+    """
+    if not isinstance(metadata, dict) or not isinstance(snapshot, UGCSubscriptionSnapshot):
+        return []
+    if not (
+        snapshot.valid
+        and snapshot.logged_on
+        and int(snapshot.steam_id or 0) > 0
+        and snapshot.native_attachment_verified
+        and snapshot.subscribed_ids
+    ):
+        return []
+    local = {int(mid) for mid in local_ids}
+    out = []
+    for key, entry in metadata.items():
+        if not isinstance(entry, dict) or not entry.get("last_used_at"):
+            continue
+        try:
+            mid = int(key)
+        except Exception:
+            continue
+        if mid <= 0 or mid in local or mid in snapshot.subscribed_ids:
+            continue
+        state = snapshot.states.get(mid) if isinstance(snapshot.states, dict) else None
+        if isinstance(state, dict) and state.get("subscribed") is not False:
+            continue
+        out.append(mid)
+    return sorted(out)
 
 
 def _format_last_used(value) -> str:
@@ -1767,6 +1802,13 @@ class ModsManagerOverlay:
         else:
             state_query_ok = False
             state_by_id = {}
+        if state_query_ok:
+            stale_ids = _unsubscribed_ids_with_last_used(metadata, ids, subscription_snapshot)
+            if stale_ids:
+                try:
+                    clear_mods_last_used(stale_ids)
+                except Exception as exc:
+                    logger.warning("Could not clear Last Used of unsubscribed mods: %s", exc)
         try:
             resolved_names = resolve_best_mod_names(
                 ids,
@@ -4156,6 +4198,14 @@ class ModsManagerOverlay:
                     remaining = 0
             except Exception:
                 failures += 1
+
+            # Confirmed unsubscribes end the mod's history: a resubscription
+            # shows "Never" until it is used again.
+            if confirmed_ids:
+                try:
+                    clear_mods_last_used(confirmed_ids)
+                except Exception as exc:
+                    logger.warning("Could not clear Last Used after unsubscribe: %s", exc)
 
             def done():
                 self._batch_unsubscribe_running = False
