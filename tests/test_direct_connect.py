@@ -590,6 +590,14 @@ def test_sidebar_button_matches_reset_and_opens_card(isolated_window_state):
         ok, point = button.compute_point(divider, Graphene.Point())
         ok2, point2 = reset.compute_point(reset_divider, Graphene.Point())
         assert ok and ok2 and abs(point.y - point2.y) < 0.5
+        # A divider below the button, with the same gap as the divider above.
+        below = button.get_next_sibling()
+        assert type(below) is type(divider) and below.get_css_classes() == divider.get_css_classes()
+        sidebar = button.get_parent()
+        top = lambda w: w.compute_point(sidebar, Graphene.Point())[1].y
+        gap_above = top(button) - (top(divider) + divider.get_height())
+        gap_below = top(below) - (top(button) + button.get_height())
+        assert abs(gap_above - gap_below) < 0.5
         assert not win.direct_connect_ui.revealer.get_visible()
         button.emit("clicked")
         _settle(0.5)

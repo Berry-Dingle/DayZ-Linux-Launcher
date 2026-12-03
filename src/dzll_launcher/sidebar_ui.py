@@ -1605,6 +1605,8 @@ def build_sidebar(window, include_toolbar: bool = True) -> Gtk.Widget:
     window.direct_connect_btn.connect("clicked", lambda *_a: window._on_direct_connect_clicked())
     sidebar.append(window.direct_connect_btn)
 
+    sidebar.append(hr())
+
     bottom_section = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
     bottom_section.set_hexpand(True)
     bottom_section.set_vexpand(False)
