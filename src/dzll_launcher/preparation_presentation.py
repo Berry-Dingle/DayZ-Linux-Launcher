@@ -34,6 +34,9 @@ class PreparationPresentationSnapshot:
     total: int = 0
     progress_mode: PreparationProgressMode = PreparationProgressMode.HIDDEN
     fraction: float | None = None
+    # A second line explaining a wait, e.g. "Steam is updating Proton 11.0,
+    # please wait...". Empty when there is nothing to add.
+    detail: str = ""
 
 
 @dataclass(frozen=True)
@@ -90,9 +93,21 @@ class PreparationPresentationReducer:
             waiting = "waiting" in message.lower() or "starting steam" in message.lower()
             phase = JoinPopupPhase.WAITING_STEAM if waiting else JoinPopupPhase.CHECKING
             text = "Waiting for Steam…" if waiting else "Checking & Preparing Mods for Join..."
+            detail = str(payload.get("detail") or "").strip() if waiting else ""
             return self._accept(PreparationPresentationSnapshot(
-                self.operation_id, "steam_client", phase, text,
+                self.operation_id, "steam_client", phase, text, detail=detail,
             ))
+        if event_type == "steam_busy":
+            # The download watchdog's phase. Only the waiting phases are
+            # shown; the next item progress returns to the download view.
+            if payload.get("phase") not in ("waiting_for_steam", "not_started"):
+                return PreparationReduction(None)
+            # Immediate: Steam can pause our download for another app, and
+            # waiting ranks below downloading.
+            return self._accept(PreparationPresentationSnapshot(
+                self.operation_id, "steam_client", JoinPopupPhase.WAITING_STEAM,
+                "Waiting for Steam…", detail=message,
+            ), immediate=True)
         if event_type == "error" or bool(payload.get("error", False)):
             return self._accept(PreparationPresentationSnapshot(
                 self.operation_id, str(event.backend or ""), JoinPopupPhase.ERROR,

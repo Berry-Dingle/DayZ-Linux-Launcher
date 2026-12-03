@@ -415,12 +415,12 @@ def waiting_detail(verdict: WatchdogVerdict) -> str:
     if verdict.phase == WatchdogPhase.WAITING_FOR_STEAM and activity is not None and activity.busy:
         if activity.app_id == DAYZ_APPID:
             if activity.phase == JobPhase.VERIFYING:
-                return "Steam is verifying DayZ files…"
+                return "Steam is verifying DayZ files, please wait..."
             if not activity.workshop:
-                return "Steam is updating DayZ. Your mods will download after."
-            return "Steam is updating DayZ content. Your mods will download after."
+                return "Steam is updating DayZ, please wait..."
+            return "Steam is updating DayZ content, please wait..."
         name = activity.app_name or f"app {activity.app_id}"
-        return f"Steam is updating {name}. Your mods will download after."
+        return f"Steam is updating {name}, please wait..."
     return "Steam hasn't started your mods yet."
 
 
@@ -559,7 +559,7 @@ class SteamStartWatch:
             and content.is_fresh(now, self._quiet_s)
         ):
             name = content.app_name or f"app {content.app_id}"
-            return f"Steam is updating {name}…"
+            return f"Steam is updating {name}, please wait..."
         if boot_fresh:
             return "Starting Steam…"
         if running and now - self._last_activity_at >= self._quiet_s:

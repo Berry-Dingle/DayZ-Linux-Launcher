@@ -1852,8 +1852,12 @@ class DZLLWindow(Gtk.ApplicationWindow):
                 "total_bytes": snapshot.item_total_bytes,
             }
         else:
+            text = snapshot.stage_text
+            wait_detail = getattr(snapshot, "detail", "")
+            if wait_detail:
+                text = f"{text}\n{wait_detail}"
             self._join_popup_request(
-                snapshot.phase, snapshot.stage_text, backend=snapshot.backend,
+                snapshot.phase, text, backend=snapshot.backend,
                 immediate=snapshot.phase in (JoinPopupPhase.WAITING_STEAM, JoinPopupPhase.ERROR),
                 attempt_id=snapshot.operation_id,
             )
@@ -11611,7 +11615,8 @@ class DZLLWindow(Gtk.ApplicationWindow):
             if snapshot.item_total_bytes > 0:
                 detail += f" ({self._steam_ugc_format_size(snapshot.item_total_bytes)})"
         else:
-            detail = snapshot.stage_text
+            # The single-line strip shows the more specific wait text.
+            detail = getattr(snapshot, "detail", "") or snapshot.stage_text
         if detail:
             self.background_prepare_detail_label.set_text(detail)
 

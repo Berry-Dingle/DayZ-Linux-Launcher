@@ -125,7 +125,7 @@ def test_waits_while_another_app_keeps_progressing():
     activity.busy(clock)
     verdict = wd.tick()
     assert verdict.phase == WatchdogPhase.WAITING_FOR_STEAM
-    assert waiting_detail(verdict) == "Steam is updating Proton 11.0. Your mods will download after."
+    assert waiting_detail(verdict) == "Steam is updating Proton 11.0, please wait..."
     # 40 minutes of other-app activity, a new log line every 30 s.
     while clock.now < 2400:
         clock.now += 1
@@ -159,7 +159,7 @@ def test_dayz_verify_detail():
     activity.busy(clock, app_id=221100, name="DayZ", workshop=True, phase=JobPhase.VERIFYING)
     verdict = wd.tick()
     assert verdict.phase == WatchdogPhase.WAITING_FOR_STEAM
-    assert waiting_detail(verdict) == "Steam is verifying DayZ files…"
+    assert waiting_detail(verdict) == "Steam is verifying DayZ files, please wait..."
 
 
 def test_stale_activity_from_before_start_does_not_count():
@@ -286,7 +286,7 @@ def test_returns_to_waiting_when_another_app_takes_over():
     clock.now += 2
     verdict = wd.tick()
     assert verdict.phase == WatchdogPhase.WAITING_FOR_STEAM
-    assert waiting_detail(verdict) == "Steam is updating DayZ. Your mods will download after."
+    assert waiting_detail(verdict) == "Steam is updating DayZ, please wait..."
     while clock.now < 1500:
         clock.now += 1
         if int(clock.now) % 30 == 0:

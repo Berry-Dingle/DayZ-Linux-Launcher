@@ -414,7 +414,7 @@ def test_start_watch_activity_kinds_reset_quiet():
     holder["content"] = SteamActivity(4628710, "Proton 11.0", JobPhase.VERIFYING, False, 210.0)
     clock.now = 210
     verdict = watch.observe(process_running=False, probe_error=("b", "2"))
-    assert verdict.timeout is None and verdict.detail == "Steam is updating Proton 11.0…"
+    assert verdict.timeout is None and verdict.detail == "Steam is updating Proton 11.0, please wait..."
     clock.now = 329
     assert watch.observe(process_running=False, probe_error=("b", "2")).timeout is None
     clock.now = 331
