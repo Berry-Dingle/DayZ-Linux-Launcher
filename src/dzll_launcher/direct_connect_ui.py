@@ -25,7 +25,7 @@ from .ui_row import attach_pointer_cursor
 
 logger = logging.getLogger(__name__)
 
-_BUTTON_WIDTH_LABELS = ("LOOK UP", "TRY AGAIN", "CHECK", "JOIN", "CANCEL", "CLOSE")
+_BUTTON_WIDTH_LABELS = ("LOOK UP", "TRY AGAIN", "CHECK", "JOIN", "CANCEL", "CLOSE", "HIDE", "FORGET")
 
 
 def _server_key(ip: str, gport: int) -> str:
@@ -66,7 +66,7 @@ class DirectConnectUI:
         self.qport_entry: Gtk.Entry | None = None
         self.fav_check: Gtk.CheckButton | None = None
         self.btn_row: Gtk.Box | None = None
-        # "input", "checking", "need_qport", "in_list", "confirm", "error"
+        # "input", "checking", "need_qport", "in_list", "confirm", "error", "remove"
         self.state = "input"
         # Bumped on open/close/new step so late worker results are ignored.
         self._generation = 0
@@ -77,6 +77,8 @@ class DirectConnectUI:
         self._existing_obj = None
         # The custom row being rejoined; None for a Direct Connect from the button.
         self._rejoin_obj = None
+        # (key, row) for the hide-or-forget question.
+        self._remove_target = None
         self._uniform_button_width = 0
 
     # ----------------------------
@@ -182,10 +184,13 @@ class DirectConnectUI:
             row.remove(child)
             child = nxt
         width = self._button_width()
-        for label, callback, suggested in specs:
+        for spec in specs:
+            label, callback, suggested = spec[:3]
+            sensitive = spec[3] if len(spec) > 3 else True
             btn = Gtk.Button(label=label)
             if suggested:
                 btn.add_css_class("suggested-action")
+            btn.set_sensitive(bool(sensitive))
             btn.set_can_focus(False)
             attach_pointer_cursor(btn)
             btn.connect("clicked", lambda *_a, cb=callback: cb())
@@ -228,6 +233,7 @@ class DirectConnectUI:
         self._probe = None
         self._existing_obj = None
         self._rejoin_obj = None
+        self._remove_target = None
         if self.address_entry is not None:
             self.address_entry.set_text("")
         if self.qport_entry is not None:
@@ -254,6 +260,46 @@ class DirectConnectUI:
             self.fav_check.set_active(bool(getattr(obj, "fav", False)))
         self._set_visible(True)
         self._probe_server(record.qport, record.qport_source, fallback_to_steam=True)
+
+    def ask_remove(self, record, obj) -> None:
+        """Un-starring a custom server: hide it (keep the record) or forget it."""
+        self._generation += 1
+        self._probe = None
+        self._existing_obj = None
+        self._rejoin_obj = None
+        self._remove_target = (record.key, obj)
+        name = str(getattr(obj, "name", "") or record.name or record.key)
+        notes = []
+        try:
+            if self._win._is_server_companion_monitoring_obj(obj):
+                notes.append("Server Companion is watching this server; forgetting it stops that.")
+        except Exception:
+            pass
+        store = getattr(self._win, "custom_servers", None)
+        writable = bool(store is not None and store.writable)
+        if not writable:
+            notes.append("The saved server list could not be read, so it cannot be changed.")
+        self._show(
+            "remove", f"Remove {name}?",
+            "Hiding keeps the server's details so Direct Connect can find it again "
+            "quickly. Forgetting deletes them.",
+            [("HIDE", self._on_hide, True), ("FORGET", self._on_forget, False, writable),
+             ("CANCEL", self.close, False)],
+            detail="\n".join(notes),
+        )
+        self._set_visible(True)
+
+    def _on_hide(self) -> None:
+        target, self._remove_target = self._remove_target, None
+        self.close()
+        if target is not None and bool(getattr(target[1], "fav", False)):
+            self._win._toggle_favorite_for_obj(target[1])
+
+    def _on_forget(self) -> None:
+        target, self._remove_target = self._remove_target, None
+        self.close()
+        if target is not None:
+            self._win._forget_custom_server(target[0])
 
     def _rejoin_target(self):
         """The current row for the server being rejoined (rows can be rebuilt)."""

@@ -1127,7 +1127,7 @@ class DZLLWindow(Gtk.ApplicationWindow):
         self.column_view_selection = Gtk.NoSelection.new(self.column_view_store)
         self.list_view, column_view_features = build_server_column_view(
             self.column_view_selection,
-            self._toggle_favorite_for_obj,
+            self._on_fav_star_clicked,
             self._monitor_server_companion_for_obj,
             self._background_prepare_for_obj,
             self._join_row_for_obj,
@@ -9568,6 +9568,63 @@ class DZLLWindow(Gtk.ApplicationWindow):
             self._join_server_for_obj(obj)
             return
         ui.rejoin(record, obj)
+
+    def _on_fav_star_clicked(self, obj) -> None:
+        """Star click. Un-starring a saved custom server asks hide or forget."""
+        ui = getattr(self, "direct_connect_ui", None)
+        if ui is not None and bool(getattr(obj, "fav", False)):
+            record = self._custom_record_for_obj(obj)
+            if record is not None:
+                ui.ask_remove(record, obj)
+                return
+        self._toggle_favorite_for_obj(obj)
+
+    def _forget_custom_server(self, key: str) -> bool:
+        """Delete a saved custom server: record, favourite and row.
+
+        Server Companion evidence, last-played history and downloaded mods
+        are kept. Returns False (nothing changed) when the list cannot be saved.
+        """
+        store = getattr(self, "custom_servers", None)
+        if store is None or store.get(key) is None:
+            return False
+        record = store.get(key)
+        store.remove(key)
+        try:
+            save_custom_servers(store)
+        except (CustomServerStoreReadOnly, OSError) as exc:
+            store.upsert(record)
+            logger.warning("Could not forget custom server %s: %s", key, exc)
+            self._set_server_companion_join_status("Could not update the saved server list.", flash=True)
+            return False
+        if self.favorites.pop(key, None) is not None:
+            try:
+                save_favorites(self.favorites)
+            except Exception:
+                logger.exception("Could not save favourites")
+        injected = getattr(self, "_custom_server_injected_keys", frozenset())
+        obj = self._obj_by_key.get(key)
+        if obj is None or key not in injected:
+            return True  # no custom row (a database row may own this key)
+        try:
+            if self._is_server_companion_monitoring_obj(obj):
+                self.clear_server_companion()
+        except Exception:
+            logger.exception("Could not stop Server Companion for a forgotten server")
+        obj.fav = False
+        self._custom_server_injected_keys = frozenset(injected - {key})
+        self._obj_by_key.pop(key, None)
+        self.live.pop(key, None)
+        for index in range(int(self.store.get_n_items())):
+            if self.store.get_item(index) is obj:
+                self.store.splice(index, 1, [])
+                break
+        self._on_filter_changed(reason="direct-connect-forget")
+        try:
+            self._apply_titlebar_counts()
+        except Exception:
+            pass
+        return True
 
     def _build_custom_server_object(self, record: CustomServer):
         """One browser row for ``record``, built by the normal row builder."""

@@ -776,3 +776,145 @@ def test_column_view_and_companion_join_use_the_router():
     assert "self._background_prepare_for_obj,\n            self._join_row_for_obj," in source
     companion = inspect.getsource(DZLLWindow.join_server_companion)
     assert "self._join_row_for_obj(obj)" in companion and "_join_server_for_obj" not in companion
+
+
+# --- un-star a custom server: hide or forget ----------------------------------
+
+
+def remove_card(card, record, obj, monitoring=False):
+    ui, host, joins = rejoin_card(card, record, obj)
+    host._is_server_companion_monitoring_obj = lambda o: monitoring and o is obj
+    host._forgotten = []
+    host._forget_custom_server = lambda key: host._forgotten.append(key)
+    return ui, host, joins
+
+
+def button(ui, label):
+    child = ui.btn_row.get_first_child()
+    while child is not None:
+        if child.get_label() == label:
+            return child
+        child = child.get_next_sibling()
+    raise AssertionError(label)
+
+
+def test_unstar_card_offers_hide_forget_cancel(card):
+    record = saved_record()
+    obj = custom_row(record)
+    ui, _host, _joins = remove_card(card, record, obj)
+    ui.ask_remove(record, obj)
+    assert ui.is_open() and ui.state == "remove"
+    assert ui.title_lbl.get_text() == "Remove Saved?"
+    assert labels(ui) == ["HIDE", "FORGET", "CANCEL"] and button(ui, "FORGET").get_sensitive()
+    assert not ui.address_entry.get_visible() and not ui.fav_check.get_visible()
+
+
+def test_hide_unstars_and_keeps_the_record(card):
+    record = saved_record()
+    obj = custom_row(record)
+    ui, host, _joins = remove_card(card, record, obj)
+    ui.ask_remove(record, obj)
+    click(ui, "HIDE")
+    assert not ui.is_open() and obj.fav is False
+    assert host.custom_servers.get(record.key) is not None and host._forgotten == []
+
+
+def test_forget_calls_the_window(card):
+    record = saved_record()
+    obj = custom_row(record)
+    ui, host, _joins = remove_card(card, record, obj)
+    ui.ask_remove(record, obj)
+    click(ui, "FORGET")
+    assert not ui.is_open() and host._forgotten == [record.key] and obj.fav is True
+
+
+def test_cancel_changes_nothing(card):
+    record = saved_record()
+    obj = custom_row(record)
+    ui, host, _joins = remove_card(card, record, obj)
+    ui.ask_remove(record, obj)
+    click(ui, "CANCEL")
+    assert obj.fav is True and host._forgotten == []
+
+
+def test_unstar_card_notes_companion_and_read_only(card):
+    record = saved_record()
+    obj = custom_row(record)
+    ui, host, _joins = remove_card(card, record, obj, monitoring=True)
+    host.custom_servers = CustomServerStore(writable=False, load_error="unreadable")
+    ui.ask_remove(record, obj)
+    text = ui.detail_lbl.get_text()
+    assert "Server Companion is watching" in text and "cannot be changed" in text
+    assert not button(ui, "FORGET").get_sensitive() and button(ui, "HIDE").get_sensitive()
+
+
+def test_star_click_routes_only_starred_custom_rows_to_the_card():
+    record = saved_record()
+    custom = custom_row(record)
+    calls = []
+    host = SimpleNamespace(
+        custom_servers=CustomServerStore(),
+        _custom_server_injected_keys=frozenset({record.key}),
+        direct_connect_ui=SimpleNamespace(ask_remove=lambda rec, obj: calls.append(("ask", obj))),
+        _toggle_favorite_for_obj=lambda obj: calls.append(("toggle", obj)),
+    )
+    host.custom_servers.upsert(record)
+    host._custom_record_for_obj = DZLLWindow._custom_record_for_obj.__get__(host)
+    db_obj = window.ServerObject(ip="198.51.100.7", gport=2302, qport=2303, name="DB", fav=True)
+    DZLLWindow._on_fav_star_clicked(host, custom)
+    DZLLWindow._on_fav_star_clicked(host, db_obj)
+    custom.fav = False                                      # starring it again: no question
+    DZLLWindow._on_fav_star_clicked(host, custom)
+    assert calls == [("ask", custom), ("toggle", db_obj), ("toggle", custom)]
+
+
+def forget_host(monkeypatch, tmp_path, monitoring=False):
+    host, _saved = join_host(monkeypatch, tmp_path)
+    host.store.get_item = lambda i: host.store.items[i]
+    host.live = {}
+    host.cleared = []
+    host._is_server_companion_monitoring_obj = lambda obj: monitoring
+    host.clear_server_companion = lambda: host.cleared.append(True)
+    host._forget_custom_server = DZLLWindow._forget_custom_server.__get__(host)
+    record = saved_record()
+    DZLLWindow._commit_direct_connect_join(host, record, True)
+    host.filter_changes.clear()
+    return host, record
+
+
+def test_forget_removes_record_favourite_and_row(monkeypatch, tmp_path):
+    saved = []
+    host, record = forget_host(monkeypatch, tmp_path)
+    monkeypatch.setattr(window, "save_custom_servers", lambda s: saved.append(dict(s.records)))
+    obj = host._obj_by_key[record.key]
+    assert host._forget_custom_server(record.key) is True
+    assert saved == [{}] and host.custom_servers.get(record.key) is None
+    assert record.key not in host.favorites and obj not in host.store.items
+    assert record.key not in host._obj_by_key and record.key not in host._custom_server_injected_keys
+    assert record.key not in host.live and host.filter_changes == ["direct-connect-forget"]
+    assert host.cleared == []
+
+
+def test_forget_stops_companion_for_that_server(monkeypatch, tmp_path):
+    host, record = forget_host(monkeypatch, tmp_path, monitoring=True)
+    assert host._forget_custom_server(record.key) and host.cleared == [True]
+
+
+def test_forget_with_read_only_store_changes_nothing(monkeypatch, tmp_path):
+    host, record = forget_host(monkeypatch, tmp_path)
+    monkeypatch.setattr(window, "save_custom_servers", custom_servers_module.save_custom_servers)
+    host.custom_servers.writable = False
+    statuses = []
+    host._set_server_companion_join_status = lambda text, flash=False: statuses.append(text)
+    assert host._forget_custom_server(record.key) is False
+    assert host.custom_servers.get(record.key) is not None and host.favorites == {record.key: True}
+    assert record.key in host._obj_by_key and statuses
+
+
+def test_forget_then_direct_connect_starts_fresh(card, monkeypatch):
+    ui, host, _joins = card
+    monkeypatch.setattr(dc, "lookup_query_port", lambda ip, gport: dc.QueryPortLookup(dc.LOOKUP_FOUND, 27016))
+    monkeypatch.setattr(dc, "probe_server", lambda ip, gport, qport: ok_probe(qport))
+    ui.address_entry.set_text(f"{IP}:2302")
+    click(ui, "LOOK UP")                                    # no record: Steam is asked
+    assert ui.state == "confirm" and ui._qport_source == "steam"

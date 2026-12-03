@@ -1209,7 +1209,7 @@ FAV_STAR_MARKUP = {
 FAV_STAR_TOOLTIP = {
     False: None,
     True: None,
-    "custom": "Server added by IP.\nRemoving it from favourites hides it from the list.",
+    "custom": "Server added by IP.\nClick to hide or forget this server.",
 }
 
 

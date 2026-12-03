@@ -52,7 +52,7 @@ def test_full_bind_colours_and_tooltip():
     btn = button()
     column_view._bind_fav_button(btn, ServerObject(fav=True, custom=True))
     assert "#4ea4f6" in btn._dzll_label.markup and "★" in btn._dzll_label.markup
-    assert "hides it from the list" in btn.tooltip
+    assert "hide or forget" in btn.tooltip
     column_view._bind_fav_button(btn, ServerObject(fav=True))
     assert "#f5c542" in btn._dzll_label.markup and btn.tooltip is None
     column_view._bind_fav_button(btn, ServerObject(fav=False))
