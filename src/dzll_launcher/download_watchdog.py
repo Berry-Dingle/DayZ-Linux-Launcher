@@ -1,0 +1,424 @@
+"""Steam-aware watchdog for one Workshop ``subscribe-download`` command.
+
+Replaces the fixed 1-hour deadline on the whole mod download with
+progress-based limits that wait while Steam is visibly busy.
+
+- WAITING_FOR_STEAM: our items haven't started and the content log shows
+  Steam working on something else. No timer while that work continues.
+- NOT_STARTED / STARTING: our items haven't started and Steam looks idle.
+  ``not_started_s`` without activity -> ``steam_not_started``.
+- DOWNLOADING: progress on our items. ``stall_s`` without progress ->
+  ``stalled``; a cap sized to the download -> ``cap_reached``.
+
+Pure logic: no GTK, no Steam calls. The clock and the Steam activity
+reader are injected, so every rule is unit-testable.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import Enum
+from typing import Callable, Iterable
+
+from .steam_content_log import JobPhase, SteamActivity
+
+NOT_STARTED_TIMEOUT_S = 600
+STALL_TIMEOUT_S = 900
+CAP_MIN_S = 1800
+CAP_FACTOR = 2.0
+CAP_RATE_FLOOR_BPS = 250_000  # 2 Mbit/s
+CAP_RATE_SAMPLE_S = 120
+HELPER_BACKSTOP_S = 12 * 3600
+CONTENT_LOG_POLL_S = 2.0
+CONTENT_LOG_ACTIVE_WINDOW_S = 120
+
+
+class WatchdogPhase(str, Enum):
+    STARTING = "starting"
+    WAITING_FOR_STEAM = "waiting_for_steam"
+    NOT_STARTED = "not_started"
+    DOWNLOADING = "downloading"
+
+
+class TimeoutReason(str, Enum):
+    STALLED = "stalled"
+    STEAM_NOT_STARTED = "steam_not_started"
+    CAP_REACHED = "cap_reached"
+
+
+class VerdictKind(str, Enum):
+    CONTINUE = "continue"
+    PHASE_CHANGED = "phase_changed"
+    TIMEOUT = "timeout"
+
+
+@dataclass(frozen=True)
+class WatchdogVerdict:
+    kind: VerdictKind
+    phase: WatchdogPhase
+    activity: SteamActivity | None = None
+    reason: TimeoutReason | None = None
+    busy_app_name: str | None = None
+    known_total_bytes: int = 0
+    rate_bps: float | None = None
+
+
+@dataclass
+class _ItemState:
+    download_bytes: int = 0
+    size_on_disk: int = 0
+    state: int = 0
+    downloading: bool = False
+    download_pending: bool = False
+    installed: bool = False
+    ready: bool = False
+    total_bytes: int = 0
+
+
+def _int(value) -> int:
+    try:
+        return max(0, int(value or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+class DownloadWatchdog:
+    def __init__(
+        self,
+        item_ids: Iterable[int],
+        *,
+        clock: Callable[[], float],
+        read_steam_activity: Callable[[], SteamActivity | None] | None = None,
+        not_started_s: float = NOT_STARTED_TIMEOUT_S,
+        stall_s: float = STALL_TIMEOUT_S,
+        cap_min_s: float = CAP_MIN_S,
+        cap_factor: float = CAP_FACTOR,
+        cap_rate_floor_bps: float = CAP_RATE_FLOOR_BPS,
+        cap_rate_sample_s: float = CAP_RATE_SAMPLE_S,
+        poll_s: float = CONTENT_LOG_POLL_S,
+        active_window_s: float = CONTENT_LOG_ACTIVE_WINDOW_S,
+    ) -> None:
+        self._ids = {int(i) for i in item_ids}
+        self._clock = clock
+        self._read_activity = read_steam_activity
+        self._not_started_s = float(not_started_s)
+        self._stall_s = float(stall_s)
+        self._cap_min_s = float(cap_min_s)
+        self._cap_factor = float(cap_factor)
+        self._rate_floor = float(cap_rate_floor_bps)
+        self._rate_sample_s = float(cap_rate_sample_s)
+        self._poll_s = float(poll_s)
+        self._active_window_s = float(active_window_s)
+
+        now = clock()
+        self._items: dict[int, _ItemState] = {}
+        self._phase = WatchdogPhase.STARTING
+        self._last_progress_at = now
+        self._downloading_started_at: float | None = None
+        self._bytes_progressed = 0
+        self._bytes_at_start = 0
+        self._rate_bps: float | None = None
+        self._cap_deadline: float | None = None
+        self._cap_total_bytes = 0
+        self._activity: SteamActivity | None = None
+        self._activity_seen_at: float | None = None
+        self._next_poll_at = now
+        self._busy_app_name: str | None = None
+        self._reported: tuple | None = None
+        self._timeout: WatchdogVerdict | None = None
+
+    # -- inputs -------------------------------------------------------------
+
+    def on_item_event(self, event: dict) -> None:
+        if not isinstance(event, dict) or event.get("type") != "item":
+            return
+        try:
+            item_id = int(event.get("id"))
+        except (TypeError, ValueError):
+            return
+        if item_id not in self._ids or self._timeout is not None:
+            return
+        new = _ItemState(
+            download_bytes=_int(event.get("download_bytes")),
+            size_on_disk=_int(event.get("size_on_disk")),
+            state=_int(event.get("state")),
+            downloading=bool(event.get("downloading")),
+            download_pending=bool(event.get("download_pending")),
+            installed=bool(event.get("installed")),
+            ready=bool(event.get("ready")),
+            total_bytes=_int(event.get("total_bytes")),
+        )
+        old = self._items.get(item_id)
+        self._items[item_id] = new
+        if old is not None:
+            new.total_bytes = max(new.total_bytes, old.total_bytes)
+        progressed = self._is_progress(old, new)
+        if old is not None:
+            gained = new.download_bytes - old.download_bytes
+            if gained > 0:
+                self._bytes_progressed += gained
+            elif new.ready and not old.ready and new.total_bytes > old.download_bytes:
+                # Steam may clear the byte counters on completion; credit
+                # the remainder once.
+                self._bytes_progressed += new.total_bytes - old.download_bytes
+        if progressed:
+            self._on_progress()
+        self._update_cap()
+
+    @staticmethod
+    def _is_progress(old: _ItemState | None, new: _ItemState) -> bool:
+        if old is None:
+            # The first event is the baseline. Only an item already being
+            # downloaded counts as Steam having started on it.
+            return new.downloading and not new.ready
+        return (
+            new.download_bytes > old.download_bytes
+            or new.size_on_disk != old.size_on_disk
+            or (new.installed and not old.installed)
+            or (new.ready and not old.ready)
+            or (new.downloading and not old.downloading)
+            or (old.download_pending and not new.download_pending)
+        )
+
+    def _on_progress(self) -> None:
+        now = self._clock()
+        self._last_progress_at = now
+        if self._downloading_started_at is None:
+            self._downloading_started_at = now
+            self._bytes_at_start = self._bytes_progressed
+            self._cap_deadline = now + self._cap_min_s
+        self._phase = WatchdogPhase.DOWNLOADING
+
+    # -- state --------------------------------------------------------------
+
+    @property
+    def phase(self) -> WatchdogPhase:
+        return self._phase
+
+    @property
+    def known_total_bytes(self) -> int:
+        return sum(item.total_bytes for item in self._items.values())
+
+    @property
+    def rate_bps(self) -> float | None:
+        return self._rate_bps
+
+    @property
+    def cap_deadline(self) -> float | None:
+        return self._cap_deadline
+
+    def _unfinished(self) -> list[_ItemState]:
+        return [
+            self._items.get(i, _ItemState())
+            for i in self._ids
+            if i not in self._items or not self._items[i].ready
+        ]
+
+    def _all_ready(self) -> bool:
+        return bool(self._ids) and all(
+            i in self._items and self._items[i].ready for i in self._ids
+        )
+
+    def _items_queued(self) -> bool:
+        """No unfinished item is being downloaded."""
+        return all(not item.downloading for item in self._unfinished())
+
+    def _update_cap(self) -> None:
+        if self._downloading_started_at is None or self._rate_bps is None:
+            return
+        total = self.known_total_bytes
+        if total <= self._cap_total_bytes:
+            return
+        self._cap_total_bytes = total
+        span = max(self._cap_min_s, self._cap_factor * total / self._rate_bps)
+        deadline = self._downloading_started_at + span
+        # Moves only later, and only because the known size grew.
+        if self._cap_deadline is None or deadline > self._cap_deadline:
+            self._cap_deadline = deadline
+
+    def _maybe_freeze_rate(self, now: float) -> None:
+        if self._rate_bps is not None or self._downloading_started_at is None:
+            return
+        elapsed = now - self._downloading_started_at
+        if elapsed < self._rate_sample_s:
+            return
+        measured = (self._bytes_progressed - self._bytes_at_start) / max(elapsed, 1e-9)
+        self._rate_bps = max(self._rate_floor, measured)
+        self._update_cap()
+
+    def _poll_activity(self, now: float) -> None:
+        if self._read_activity is None or now < self._next_poll_at:
+            return
+        self._next_poll_at = now + self._poll_s
+        try:
+            activity = self._read_activity()
+        except Exception:
+            activity = None
+        if activity is None:
+            return
+        self._activity = activity
+        seen = activity.last_activity_at
+        if seen is not None and (self._activity_seen_at is None or seen > self._activity_seen_at):
+            first = self._activity_seen_at is None
+            self._activity_seen_at = seen
+            # New Steam activity counts as progress while our items wait.
+            # Lines older than the window (from before we started) don't.
+            if self._phase != WatchdogPhase.DOWNLOADING and (
+                not first or now - seen <= self._active_window_s
+            ):
+                self._last_progress_at = max(self._last_progress_at, min(seen, now))
+        if activity.busy and activity.app_name:
+            self._busy_app_name = activity.app_name
+
+    def _steam_busy(self, now: float, *, other_app_only: bool) -> bool:
+        activity = self._activity
+        if activity is None or not activity.busy:
+            return False
+        if not activity.is_fresh(now, self._active_window_s):
+            return False
+        if other_app_only:
+            # Mid-download, a DayZ Workshop job may be our own mods; only
+            # another app (or DayZ's own update) explains a pause.
+            from .steam_content_log import DAYZ_APPID
+
+            return not (activity.app_id == DAYZ_APPID and activity.workshop)
+        return True
+
+    def _verdict(self, kind: VerdictKind, **extra) -> WatchdogVerdict:
+        return WatchdogVerdict(
+            kind,
+            self._phase,
+            activity=self._activity,
+            busy_app_name=self._busy_app_name,
+            known_total_bytes=self.known_total_bytes,
+            rate_bps=self._rate_bps,
+            **extra,
+        )
+
+    def _fire(self, reason: TimeoutReason) -> WatchdogVerdict:
+        self._timeout = self._verdict(VerdictKind.TIMEOUT, reason=reason)
+        return self._timeout
+
+    # -- tick ---------------------------------------------------------------
+
+    def tick(self) -> WatchdogVerdict:
+        if self._timeout is not None:
+            return self._timeout
+        now = self._clock()
+        if self._all_ready():
+            return self._verdict(VerdictKind.CONTINUE)
+
+        queued = self._items_queued()
+        if self._phase != WatchdogPhase.DOWNLOADING or queued:
+            self._poll_activity(now)
+        self._maybe_freeze_rate(now)
+
+        started = self._downloading_started_at is not None
+        if started:
+            if queued and self._steam_busy(now, other_app_only=True):
+                self._phase = WatchdogPhase.WAITING_FOR_STEAM
+                # The pause is explained; the stall timer restarts after it.
+                self._last_progress_at = now
+            else:
+                self._phase = WatchdogPhase.DOWNLOADING
+        elif self._items:
+            # Waiting has no timer of its own: each new activity line
+            # resets the not-started timer, which runs again once the
+            # log has been quiet for the active window.
+            if self._steam_busy(now, other_app_only=False):
+                self._phase = WatchdogPhase.WAITING_FOR_STEAM
+            else:
+                self._phase = WatchdogPhase.NOT_STARTED
+
+        if started and self._cap_deadline is not None and now >= self._cap_deadline:
+            return self._fire(TimeoutReason.CAP_REACHED)
+        idle = now - self._last_progress_at
+        if self._phase == WatchdogPhase.DOWNLOADING and idle >= self._stall_s:
+            return self._fire(TimeoutReason.STALLED)
+        if (
+            self._phase in (WatchdogPhase.STARTING, WatchdogPhase.NOT_STARTED)
+            and idle >= self._not_started_s
+        ):
+            return self._fire(TimeoutReason.STEAM_NOT_STARTED)
+
+        key = (self._phase,)
+        if self._phase == WatchdogPhase.WAITING_FOR_STEAM and self._activity is not None:
+            key = (self._phase, self._activity.app_id, self._activity.workshop, self._activity.phase)
+        if key != self._reported:
+            self._reported = key
+            return self._verdict(VerdictKind.PHASE_CHANGED)
+        return self._verdict(VerdictKind.CONTINUE)
+
+
+# ---------------------------------------------------------------------------
+# User-facing text (design section 7)
+# ---------------------------------------------------------------------------
+
+
+def _format_size(num_bytes: int) -> str:
+    gb = num_bytes / 1_000_000_000
+    if gb >= 1:
+        return f"{gb:.1f} GB"
+    return f"{max(1, round(num_bytes / 1_000_000))} MB"
+
+
+def _format_rate(bps: float) -> str:
+    return f"{bps * 8 / 1_000_000:.0f} Mbit/s"
+
+
+def _minutes(seconds: float) -> int:
+    return max(1, round(seconds / 60))
+
+
+def timeout_message(
+    verdict: WatchdogVerdict,
+    *,
+    stall_s: float = STALL_TIMEOUT_S,
+    not_started_s: float = NOT_STARTED_TIMEOUT_S,
+) -> str:
+    reason = verdict.reason
+    if reason == TimeoutReason.STALLED:
+        return (
+            f"Steam stopped downloading your mods for {_minutes(stall_s)} minutes. "
+            "Check Steam's Downloads page, then press Join again."
+        )
+    if reason == TimeoutReason.CAP_REACHED:
+        detail = ""
+        if verdict.known_total_bytes > 0 and verdict.rate_bps:
+            detail = (
+                f" ({_format_size(verdict.known_total_bytes)} at about "
+                f"{_format_rate(verdict.rate_bps)})"
+            )
+        return (
+            "Your mods were taking much longer than expected to download"
+            f"{detail}. Check Steam's Downloads page, then press Join again."
+        )
+    if reason == TimeoutReason.STEAM_NOT_STARTED:
+        if verdict.busy_app_name:
+            return (
+                f"Steam was busy updating {verdict.busy_app_name} and stopped making "
+                "progress. Check Steam's Downloads page, then press Join again."
+            )
+        return (
+            f"Steam didn't start downloading your mods within {_minutes(not_started_s)} "
+            "minutes. Check Steam's Downloads page (it may be paused), then press "
+            "Join again."
+        )
+    return "Mod download failed"
+
+
+def waiting_detail(verdict: WatchdogVerdict) -> str:
+    """Detail line for the join popup's "Waiting for Steam…" phase."""
+    from .steam_content_log import DAYZ_APPID
+
+    activity = verdict.activity
+    if verdict.phase == WatchdogPhase.WAITING_FOR_STEAM and activity is not None and activity.busy:
+        if activity.app_id == DAYZ_APPID:
+            if activity.phase == JobPhase.VERIFYING:
+                return "Steam is verifying DayZ files…"
+            if not activity.workshop:
+                return "Steam is updating DayZ. Your mods will download after."
+            return "Steam is updating DayZ content. Your mods will download after."
+        name = activity.app_name or f"app {activity.app_id}"
+        return f"Steam is updating {name}. Your mods will download after."
+    return "Steam hasn't started your mods yet."
