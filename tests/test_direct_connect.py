@@ -1,0 +1,562 @@
+"""Direct Connect stage 4: Steam query-port lookup, A2S checks, card flow, save after DayZ."""
+
+from __future__ import annotations
+
+import json
+import time
+import urllib.error
+from types import SimpleNamespace
+from urllib.parse import parse_qs, urlsplit
+
+import gi
+import pytest
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Graphene", "1.0")
+from gi.repository import GLib, Graphene, Gtk  # noqa: E402
+
+from dzll_launcher import direct_connect as dc
+from dzll_launcher import custom_servers as custom_servers_module
+from dzll_launcher import direct_connect_ui, window
+from dzll_launcher.custom_servers import CustomServer, CustomServerStore
+from dzll_launcher.dayz_rules import VERDICT_OK, VERDICT_UNIDENTIFIED, DirectConnectModVerdict
+from dzll_launcher.direct_connect_ui import DirectConnectUI
+from dzll_launcher.window import DZLLWindow, fav_key
+from dzll_launcher.workshop_mods import parse_mods_from_db
+
+from test_dayz_rules import FIXTURES, chunk_rules, escape, mod_blob, reply, rule_pairs
+from test_browser_server_ingestion_validation import _BrowserHost
+from test_core_startup_robustness import (  # noqa: F401
+    _close_window,
+    _new_app,
+    isolated_window_state,
+)
+
+IP = "203.0.113.10"
+
+
+# --- address parsing -----------------------------------------------------------
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("203.0.113.10:2302", ("203.0.113.10", 2302)),
+    ("  203.0.113.10:2302 ", ("203.0.113.10", 2302)),
+    ("203.0.113.10", None),
+    ("203.0.113.10:", None),
+    ("203.0.113.10:0", None),
+    ("203.0.113.10:70000", None),
+    ("example.com:2302", None),
+    ("203.0.113.10:23a2", None),
+    ("[::1]:2302", None),
+])
+def test_parse_address(text, expected):
+    assert dc.parse_direct_connect_address(text) == expected
+
+
+@pytest.mark.parametrize("text, expected", [("27016", 27016), (" 2305 ", 2305), ("0", None),
+                                            ("65536", None), ("x", None), ("", None)])
+def test_parse_query_port(text, expected):
+    assert dc.parse_query_port(text) == expected
+
+
+# --- Steam lookup ----------------------------------------------------------------
+
+
+def steam_payload(servers, success=True):
+    return json.dumps({"response": {"success": success, "servers": servers}}).encode()
+
+
+def entry(addr, gameport, appid=221100):
+    return {"addr": addr, "gameport": gameport, "appid": appid, "steamid": "1", "gamedir": "dayz"}
+
+
+def test_steam_lookup_picks_the_entered_game_port():
+    payload = steam_payload([entry(f"{IP}:2305", 2302), entry(f"{IP}:2325", 2322)])
+    assert dc.query_port_from_steam_response(payload, IP, 2322) == dc.QueryPortLookup(dc.LOOKUP_FOUND, 2325)
+
+
+@pytest.mark.parametrize("servers", [
+    [],
+    [entry(f"{IP}:2305", 2402)],
+    [entry(f"{IP}:2305", 2302, appid=440)],
+    [entry(f"198.51.100.1:2305", 2302)],
+    [entry(f"{IP}:notaport", 2302)],
+])
+def test_steam_lookup_not_listed(servers):
+    assert dc.query_port_from_steam_response(steam_payload(servers), IP, 2302).status == dc.LOOKUP_NOT_LISTED
+
+
+def test_steam_lookup_ambiguous():
+    payload = steam_payload([entry(f"{IP}:2305", 2302), entry(f"{IP}:27016", 2302)])
+    result = dc.query_port_from_steam_response(payload, IP, 2302)
+    assert result.status == dc.LOOKUP_AMBIGUOUS and "2305, 27016" in result.detail
+
+
+@pytest.mark.parametrize("payload", [b"not json", b"{}", steam_payload([], success=False),
+                                     json.dumps({"response": {"success": True, "servers": {}}}).encode()])
+def test_steam_lookup_unusable_answer(payload):
+    assert dc.query_port_from_steam_response(payload, IP, 2302).status == dc.LOOKUP_UNREACHABLE
+
+
+def test_lookup_sends_only_the_ip():
+    seen = []
+
+    def fetch(url, timeout):
+        seen.append((url, timeout))
+        return steam_payload([entry(f"{IP}:2305", 2302)])
+
+    assert dc.lookup_query_port(IP, 2302, fetch=fetch).qport == 2305
+    url = urlsplit(seen[0][0])
+    assert url.netloc == "api.steampowered.com" and url.path.endswith("/GetServersAtAddress/v1/")
+    assert parse_qs(url.query) == {"addr": [IP]}
+
+
+def test_lookup_network_error_and_oversize():
+    def fail(_url, _timeout):
+        raise urllib.error.URLError("down")
+
+    assert dc.lookup_query_port(IP, 2302, fetch=fail).status == dc.LOOKUP_UNREACHABLE
+    big = dc.lookup_query_port(IP, 2302, fetch=lambda *_: b" " * (dc._MAX_STEAM_RESPONSE_BYTES + 1))
+    assert big.status == dc.LOOKUP_UNREACHABLE
+
+
+# --- A2S probe -------------------------------------------------------------------
+
+
+class FakeA2S:
+    def __init__(self, *, info=None, info_error=None, rules=None, rules_error=None):
+        self._info, self._info_error = info, info_error
+        self._rules, self._rules_error = rules, rules_error
+        self.calls = []
+
+    def info(self, address, timeout):
+        self.calls.append(("info", address))
+        if self._info_error:
+            raise self._info_error
+        return self._info
+
+    def rules(self, address, timeout, encoding):
+        self.calls.append(("rules", address, encoding))
+        if self._rules_error:
+            raise self._rules_error
+        return self._rules
+
+
+def info(port=2302, name="My Server"):
+    return SimpleNamespace(server_name=name, map_name="chernarusplus", player_count=3,
+                           max_players=60, password_protected=False, port=port)
+
+
+def real_rules(kind="dlc"):
+    return dict(rule_pairs(reply(kind)))
+
+
+def test_probe_ok_with_real_capture():
+    fake = FakeA2S(info=info(), rules=real_rules())
+    probe = dc.probe_server(IP, 2302, 27016, a2s_module=fake)
+    assert probe.ok and probe.name == "My Server" and probe.reported_gport == 2302
+    assert len(probe.verdict.mods) == FIXTURES["dlc"]["mods"]
+    assert fake.calls == [("info", (IP, 27016)), ("rules", (IP, 27016), None)]
+
+
+def test_probe_accepts_missing_reported_port():
+    probe = dc.probe_server(IP, 2302, 27016, a2s_module=FakeA2S(info=info(port=None), rules=real_rules("none")))
+    assert probe.ok and probe.reported_gport is None and probe.verdict.mods == ()
+
+
+def test_probe_no_answer():
+    probe = dc.probe_server(IP, 2302, 27016, a2s_module=FakeA2S(info_error=TimeoutError("timed out")))
+    assert probe.status == dc.PROBE_NO_ANSWER
+
+
+def test_probe_wrong_server_skips_rules():
+    fake = FakeA2S(info=info(port=2402), rules=real_rules())
+    probe = dc.probe_server(IP, 2302, 27016, a2s_module=fake)
+    assert probe.status == dc.PROBE_WRONG_SERVER and "2402" in probe.detail
+    assert [c[0] for c in fake.calls] == ["info"]
+
+
+def test_probe_rules_failure_and_blocked_mods():
+    failed = dc.probe_server(IP, 2302, 27016, a2s_module=FakeA2S(info=info(), rules_error=TimeoutError()))
+    assert failed.status == dc.PROBE_MODS_UNAVAILABLE
+    raw = mod_blob([(1559212036, "CF")]) + mod_blob([(0, "Repack")], id_len=0)[5:]
+    raw = raw[:4] + bytes([2]) + raw[5:]
+    blocked = dc.probe_server(IP, 2302, 27016,
+                              a2s_module=FakeA2S(info=info(), rules=dict(chunk_rules(escape(raw), 127))))
+    assert blocked.status == dc.PROBE_MODS_BLOCKED
+    assert blocked.verdict.status == VERDICT_UNIDENTIFIED
+    assert "Repack" in direct_connect_ui.mods_blocked_message(blocked)
+    bad = dc.probe_server(IP, 2302, 27016, a2s_module=FakeA2S(info=info(), rules={b"\x01\x01": b"\x02"}))
+    assert bad.status == dc.PROBE_MODS_UNAVAILABLE
+
+
+# --- card flow -------------------------------------------------------------------
+
+
+def ok_probe(qport=27016, mods=((1559212036, "CF"),), name="My Server"):
+    return dc.ServerProbe(dc.PROBE_OK, ip=IP, gport=2302, qport=qport, name=name, map="chernarusplus",
+                          players=3, max_players=60, reported_gport=2302,
+                          verdict=DirectConnectModVerdict(VERDICT_OK, mods=tuple(mods)))
+
+
+class SyncExecutor:
+    def submit(self, fn):
+        fn()
+
+
+@pytest.fixture
+def card(monkeypatch):
+    monkeypatch.setattr(direct_connect_ui.GLib, "idle_add", lambda fn, *a: fn(*a))
+    joins = []
+    host = SimpleNamespace(
+        _executor=SyncExecutor(),
+        _obj_by_key={},
+        _custom_server_injected_keys=frozenset(),
+        custom_servers=CustomServerStore(),
+        _shutdown_cleanup_done=False,
+        _direct_connect_join=lambda probe, source, fav: joins.append((probe, source, fav)),
+        _join_server_for_obj=lambda obj: joins.append(("existing", obj)),
+        _toggle_favorite_for_obj=lambda obj: setattr(obj, "fav", not obj.fav),
+    )
+    ui = DirectConnectUI(host)
+    ui.build(Gtk.Overlay())
+    ui.open()
+    return ui, host, joins
+
+
+def labels(ui):
+    out, child = [], ui.btn_row.get_first_child()
+    while child is not None:
+        out.append(child.get_label())
+        child = child.get_next_sibling()
+    return out
+
+
+def click(ui, label):
+    child = ui.btn_row.get_first_child()
+    while child is not None:
+        if child.get_label() == label:
+            child.emit("clicked")
+            return
+        child = child.get_next_sibling()
+    raise AssertionError(f"no {label} button in {labels(ui)}")
+
+
+def test_card_opens_on_input(card):
+    ui, _host, _joins = card
+    assert ui.state == "input" and ui.is_open()
+    assert labels(ui) == ["LOOK UP", "CANCEL"] and ui.fav_check.get_active()
+
+
+def test_card_rejects_bad_address(card):
+    ui, _host, _joins = card
+    ui.address_entry.set_text("example.com:2302")
+    click(ui, "LOOK UP")
+    assert ui.state == "input" and "IP:Port" in ui.detail_lbl.get_text()
+
+
+def test_card_steam_found_then_confirm_and_join(card, monkeypatch):
+    ui, _host, joins = card
+    monkeypatch.setattr(dc, "lookup_query_port", lambda ip, gport: dc.QueryPortLookup(dc.LOOKUP_FOUND, 27016))
+    probed = []
+    monkeypatch.setattr(dc, "probe_server", lambda ip, gport, qport: probed.append(qport) or ok_probe(qport))
+    ui.address_entry.set_text(f"{IP}:2302")
+    click(ui, "LOOK UP")
+    assert probed == [27016] and ui.state == "confirm"
+    assert ui.sub_lbl.get_text() == "My Server" and "1 mod" in ui.detail_lbl.get_text()
+    ui.fav_check.set_active(False)
+    click(ui, "JOIN")
+    assert not ui.is_open()
+    probe, source, fav = joins[0]
+    assert probe.qport == 27016 and source == "steam" and fav is False
+
+
+def test_card_not_listed_asks_for_query_port(card, monkeypatch):
+    ui, _host, joins = card
+    monkeypatch.setattr(dc, "lookup_query_port", lambda ip, gport: dc.QueryPortLookup(dc.LOOKUP_NOT_LISTED))
+    monkeypatch.setattr(dc, "probe_server", lambda ip, gport, qport: ok_probe(qport))
+    ui.address_entry.set_text(f"{IP}:2302")
+    click(ui, "LOOK UP")
+    assert ui.state == "need_qport" and "Steam has no record of 203.0.113.10:2302" in ui.sub_lbl.get_text()
+    ui.qport_entry.set_text("99999")
+    click(ui, "CHECK")
+    assert ui.state == "need_qport" and "1 to 65535" in ui.detail_lbl.get_text()
+    ui.qport_entry.set_text("2305")
+    click(ui, "CHECK")
+    assert ui.state == "confirm"
+    click(ui, "JOIN")
+    assert joins[0][1] == "manual" and joins[0][0].qport == 2305
+
+
+def test_card_manual_port_wrong_server_asks_again(card, monkeypatch):
+    ui, _host, _joins = card
+    monkeypatch.setattr(dc, "lookup_query_port", lambda ip, gport: dc.QueryPortLookup(dc.LOOKUP_NOT_LISTED))
+    monkeypatch.setattr(dc, "probe_server", lambda ip, gport, qport: dc.ServerProbe(
+        dc.PROBE_WRONG_SERVER, ip=ip, gport=gport, qport=qport,
+        detail="the server on that query port uses game port 2402"))
+    ui.address_entry.set_text(f"{IP}:2302")
+    click(ui, "LOOK UP")
+    ui.qport_entry.set_text("2405")
+    click(ui, "CHECK")
+    assert ui.state == "need_qport" and "different server" in ui.sub_lbl.get_text()
+
+
+def test_card_steam_unreachable_offers_retry(card, monkeypatch):
+    ui, _host, _joins = card
+    monkeypatch.setattr(dc, "lookup_query_port",
+                        lambda ip, gport: dc.QueryPortLookup(dc.LOOKUP_UNREACHABLE, detail="Could not reach Steam: down"))
+    ui.address_entry.set_text(f"{IP}:2302")
+    click(ui, "LOOK UP")
+    assert ui.state == "error" and labels(ui) == ["TRY AGAIN", "CLOSE"]
+
+
+def test_card_blocked_mods_cannot_join(card, monkeypatch):
+    ui, _host, joins = card
+    monkeypatch.setattr(dc, "lookup_query_port", lambda ip, gport: dc.QueryPortLookup(dc.LOOKUP_FOUND, 27016))
+    verdict = DirectConnectModVerdict(VERDICT_UNIDENTIFIED, unidentified_names=("Repack",))
+    monkeypatch.setattr(dc, "probe_server", lambda ip, gport, qport: dc.ServerProbe(
+        dc.PROBE_MODS_BLOCKED, ip=ip, gport=gport, qport=qport, name="Modded", verdict=verdict))
+    ui.address_entry.set_text(f"{IP}:2302")
+    click(ui, "LOOK UP")
+    assert ui.state == "error" and labels(ui) == ["CLOSE"] and "Repack" in ui.sub_lbl.get_text()
+    assert joins == []
+
+
+def test_card_server_already_in_db_uses_normal_join(card):
+    ui, host, joins = card
+    existing = window.ServerObject(ip=IP, gport=2302, qport=2303, name="DB Server", fav=False)
+    host._obj_by_key[fav_key(IP, 2302)] = existing
+    ui.address_entry.set_text(f"{IP}:2302")
+    click(ui, "LOOK UP")
+    assert ui.state == "in_list" and ui.sub_lbl.get_text() == "DB Server"
+    click(ui, "JOIN")
+    assert existing.fav is True and joins == [("existing", existing)]
+
+
+def test_card_saved_record_skips_steam(card, monkeypatch):
+    ui, host, joins = card
+    host.custom_servers.upsert(CustomServer.create(ip=IP, gport=2302, qport=2305, qport_source="manual"))
+    monkeypatch.setattr(dc, "lookup_query_port", lambda *_: pytest.fail("Steam should not be asked"))
+    monkeypatch.setattr(dc, "probe_server", lambda ip, gport, qport: ok_probe(qport))
+    ui.address_entry.set_text(f"{IP}:2302")
+    click(ui, "LOOK UP")
+    assert ui.state == "confirm"
+    click(ui, "JOIN")
+    assert joins[0][0].qport == 2305 and joins[0][1] == "manual"
+
+
+def test_card_saved_record_falls_back_to_steam_when_port_moved(card, monkeypatch):
+    ui, host, _joins = card
+    host.custom_servers.upsert(CustomServer.create(ip=IP, gport=2302, qport=2305, qport_source="steam"))
+    monkeypatch.setattr(dc, "lookup_query_port", lambda ip, gport: dc.QueryPortLookup(dc.LOOKUP_FOUND, 27016))
+    probed = []
+
+    def probe(ip, gport, qport):
+        probed.append(qport)
+        if qport == 2305:
+            return dc.ServerProbe(dc.PROBE_NO_ANSWER, ip=ip, gport=gport, qport=qport)
+        return ok_probe(qport)
+
+    monkeypatch.setattr(dc, "probe_server", probe)
+    ui.address_entry.set_text(f"{IP}:2302")
+    click(ui, "LOOK UP")
+    assert probed == [2305, 27016] and ui.state == "confirm"
+
+
+def test_card_cancel_ignores_late_results(monkeypatch):
+    pending = []
+    monkeypatch.setattr(direct_connect_ui.GLib, "idle_add", lambda fn, *a: pending.append((fn, a)))
+    host = SimpleNamespace(
+        _executor=SyncExecutor(), _obj_by_key={}, _custom_server_injected_keys=frozenset(),
+        custom_servers=CustomServerStore(), _shutdown_cleanup_done=False,
+    )
+    monkeypatch.setattr(dc, "lookup_query_port", lambda ip, gport: dc.QueryPortLookup(dc.LOOKUP_FOUND, 27016))
+    ui = DirectConnectUI(host)
+    ui.build(Gtk.Overlay())
+    ui.open()
+    ui.address_entry.set_text(f"{IP}:2302")
+    click(ui, "LOOK UP")
+    click(ui, "CANCEL")
+    for fn, args in pending:
+        fn(*args)
+    assert ui.state == "checking" and not ui.is_open()
+
+
+def test_card_warns_when_store_is_read_only(card, monkeypatch):
+    ui, host, _joins = card
+    host.custom_servers = CustomServerStore(writable=False, load_error="unreadable")
+    monkeypatch.setattr(dc, "lookup_query_port", lambda ip, gport: dc.QueryPortLookup(dc.LOOKUP_FOUND, 27016))
+    monkeypatch.setattr(dc, "probe_server", lambda ip, gport, qport: ok_probe(qport))
+    ui.address_entry.set_text(f"{IP}:2302")
+    click(ui, "LOOK UP")
+    assert "will not be saved" in ui.detail_lbl.get_text()
+
+
+# --- window: join and save after DayZ ------------------------------------------
+
+
+def join_host(monkeypatch, tmp_path, store=None):
+    monkeypatch.setattr(window.GLib, "timeout_add_seconds", lambda *_args: 1)
+    monkeypatch.setattr(window, "suggestion_cache_path", lambda: tmp_path / "mod_suggestions_v1.json")
+    monkeypatch.setattr(window, "save_favorites", lambda _favs: None)
+    saved = []
+    monkeypatch.setattr(window, "save_custom_servers", lambda s: saved.append(dict(s.records)))
+    host = _BrowserHost()
+    host.custom_servers = store if store is not None else CustomServerStore()
+    host._custom_server_injected_keys = frozenset()
+    host._server_mod_cache_persisted = {}
+    host._pending_join_attempt_id = 0
+    host._pending_last_played_obj = None
+    host._pending_direct_connect = None
+    host.filter_changes = []
+    host._on_filter_changed = lambda **kw: host.filter_changes.append(kw.get("reason"))
+    host.live_batches = []
+    host._submit_live_batch = lambda keys, reason="batch": host.live_batches.append((list(keys), reason))
+    for name in ("_build_custom_server_object", "_apply_custom_record_to_row",
+                 "_direct_connect_join", "_commit_direct_connect_join", "_clear_join_pending_state"):
+        setattr(host, name, getattr(DZLLWindow, name).__get__(host))
+    return host, saved
+
+
+def test_join_builds_custom_object_and_remembers_pending(monkeypatch, tmp_path):
+    host, saved = join_host(monkeypatch, tmp_path)
+    started = []
+
+    def fake_join(obj):
+        started.append(obj)
+        host._pending_join_attempt_id = 7
+        host._pending_last_played_obj = obj
+
+    host._join_server_for_obj = fake_join
+    DZLLWindow._direct_connect_join(host, ok_probe(), "steam", True)
+    obj = started[0]
+    assert obj.custom and (obj.ip, obj.gport, obj.qport) == (IP, 2302, 27016)
+    assert parse_mods_from_db(obj.mods_json) == [(1559212036, "CF")]
+    attempt, record, fav = host._pending_direct_connect
+    assert attempt == 7 and record.qport_source == "steam" and fav is True
+    assert saved == [] and host.favorites == {}            # nothing saved before DayZ runs
+
+
+def test_join_that_never_starts_leaves_nothing_pending(monkeypatch, tmp_path):
+    host, _saved = join_host(monkeypatch, tmp_path)
+    host._join_server_for_obj = lambda obj: None             # busy, declined, invalid
+    DZLLWindow._direct_connect_join(host, ok_probe(), "steam", True)
+    assert host._pending_direct_connect is None
+
+
+def test_failed_join_clears_pending(monkeypatch, tmp_path):
+    host, _saved = join_host(monkeypatch, tmp_path)
+    host._pending_join_attempt_id = 7
+    host._pending_server_companion_obj = None
+    host._pending_join_mod_ids = []
+    host._pending_join_mod_names_by_id = {}
+    host._pending_direct_connect = (7, object(), True)
+    assert DZLLWindow._clear_join_pending_state(host, 7)
+    assert host._pending_direct_connect is None
+
+
+def test_commit_saves_favourites_and_shows_row(monkeypatch, tmp_path):
+    host, saved = join_host(monkeypatch, tmp_path)
+    record = CustomServer.create(ip=IP, gport=2302, qport=27016, qport_source="steam",
+                                 name="My Server", mods=[(1559212036, "CF")], added_at=1, last_verified_at=2)
+    DZLLWindow._commit_direct_connect_join(host, record, True)
+    key = record.key
+    assert saved and key in saved[-1] and host.favorites == {key: True}
+    obj = host._obj_by_key[key]
+    assert obj in host.store.items and obj.custom and obj.fav
+    assert key in host._custom_server_injected_keys
+    assert host.filter_changes == ["direct-connect"] and host.live_batches == [([key], "direct-connect")]
+
+
+def test_commit_without_favourite_saves_but_row_stays_hidden_by_filter(monkeypatch, tmp_path):
+    host, saved = join_host(monkeypatch, tmp_path)
+    record = CustomServer.create(ip=IP, gport=2302, qport=27016, qport_source="manual")
+    DZLLWindow._commit_direct_connect_join(host, record, False)
+    obj = host._obj_by_key[record.key]
+    assert saved and host.favorites == {} and obj.custom and not obj.fav
+    state = {"live": {}, "selected_map": "All Maps"}
+    assert DZLLWindow._combined_filter_func(
+        SimpleNamespace(_filter_state=state, favorites=host.favorites), obj) is False
+
+
+def test_commit_refreshes_existing_custom_row(monkeypatch, tmp_path):
+    host, _saved = join_host(monkeypatch, tmp_path)
+    old = CustomServer.create(ip=IP, gport=2302, qport=27016, qport_source="steam", name="Old",
+                              mods=[(1559212036, "CF")])
+    DZLLWindow._commit_direct_connect_join(host, old, True)
+    new = CustomServer.create(ip=IP, gport=2302, qport=27016, qport_source="steam", name="New",
+                              mods=[(1559212036, "CF"), (1564026768, "COT")])
+    DZLLWindow._commit_direct_connect_join(host, new, True)
+    obj = host._obj_by_key[old.key]
+    assert host.store.items.count(obj) == 1
+    assert obj.name == "New" and obj.mod_count == 2
+
+
+def test_commit_never_touches_a_database_row(monkeypatch, tmp_path):
+    host, _saved = join_host(monkeypatch, tmp_path)
+    db_obj = window.ServerObject(ip=IP, gport=2302, qport=2303, name="DB")
+    host._obj_by_key[fav_key(IP, 2302)] = db_obj
+    record = CustomServer.create(ip=IP, gport=2302, qport=27016, qport_source="steam", name="Mine")
+    DZLLWindow._commit_direct_connect_join(host, record, False)
+    assert db_obj.name == "DB" and not db_obj.custom and host.filter_changes == []
+
+
+def test_commit_survives_read_only_store(monkeypatch, tmp_path):
+    host, _saved = join_host(monkeypatch, tmp_path)
+    monkeypatch.setattr(window, "save_custom_servers", custom_servers_module.save_custom_servers)
+    host.custom_servers = CustomServerStore(writable=False, load_error="unreadable")
+    record = CustomServer.create(ip=IP, gport=2302, qport=27016, qport_source="steam")
+    DZLLWindow._commit_direct_connect_join(host, record, True)
+    assert record.key in host._obj_by_key and host.favorites == {record.key: True}
+
+
+# --- real window ---------------------------------------------------------------
+
+
+def _settle(seconds=1.0):
+    ctx = GLib.MainContext.default()
+    end = time.time() + seconds
+    while time.time() < end:
+        ctx.iteration(False)
+        time.sleep(0.005)
+
+
+def test_sidebar_button_matches_reset_and_opens_card(isolated_window_state):
+    app = _new_app()
+    win = window.DZLLWindow(app)
+    try:
+        win.set_default_size(1200, 800)
+        win.present()
+        _settle()
+        button, reset = win.direct_connect_btn, win.reset_btn
+        assert button.get_label() == "DIRECT CONNECT"
+        assert (button.get_width(), button.get_height()) == (reset.get_width(), reset.get_height())
+        # Same spacing from the divider above as RESET has from its divider.
+        divider = button.get_prev_sibling()
+        reset_divider = reset.get_prev_sibling()
+        ok, point = button.compute_point(divider, Graphene.Point())
+        ok2, point2 = reset.compute_point(reset_divider, Graphene.Point())
+        assert ok and ok2 and abs(point.y - point2.y) < 0.5
+        assert not win.direct_connect_ui.revealer.get_visible()
+        button.emit("clicked")
+        _settle(0.5)
+        assert win.direct_connect_ui.is_open() and win.direct_connect_ui.state == "input"
+        # Card buttons and the entry receive the pointer (no overlay on top).
+        targets = [win.direct_connect_ui.address_entry]
+        child = win.direct_connect_ui.btn_row.get_first_child()
+        while child is not None:
+            targets.append(child)
+            child = child.get_next_sibling()
+        for target in targets:
+            ok, point = target.compute_point(
+                win, Graphene.Point().init(target.get_width() / 2, target.get_height() / 2)
+            )
+            assert ok
+            picked = win.pick(point.x, point.y, Gtk.PickFlags.DEFAULT)
+            while picked is not None and picked is not target:
+                picked = picked.get_parent()
+            assert picked is target, type(target).__name__
+        win.direct_connect_ui.close()
+        assert not win.direct_connect_ui.revealer.get_visible()
+    finally:
+        _close_window(app, win)

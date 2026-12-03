@@ -1600,6 +1600,11 @@ def build_sidebar(window, include_toolbar: bool = True) -> Gtk.Widget:
 
     sidebar.append(hr())
 
+    window.direct_connect_btn = Gtk.Button(label="DIRECT CONNECT")
+    window.direct_connect_btn.set_tooltip_text("Join a server by its IP address and port")
+    window.direct_connect_btn.connect("clicked", lambda *_a: window._on_direct_connect_clicked())
+    sidebar.append(window.direct_connect_btn)
+
     bottom_section = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
     bottom_section.set_hexpand(True)
     bottom_section.set_vexpand(False)

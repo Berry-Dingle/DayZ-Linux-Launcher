@@ -5,7 +5,7 @@ import os
 import logging
 import time
 import subprocess
-from collections import deque
+from collections import defaultdict, deque
 from concurrent.futures import ThreadPoolExecutor, wait
 import threading
 import re
@@ -80,7 +80,14 @@ from .config import (
     SCHEMA4_AUTHORITY_PRODUCTION_CUTOVER_ENABLED,
 )
 from .likely_test_server import is_likely_test_server_name
-from .custom_servers import load_custom_servers, merge_custom_rows
+from .custom_servers import (
+    CustomServer,
+    CustomServerStoreReadOnly,
+    load_custom_servers,
+    merge_custom_rows,
+    save_custom_servers,
+)
+from .direct_connect_ui import DirectConnectUI
 
 from .storage import (
     load_favorites,
@@ -705,6 +712,8 @@ class DZLLWindow(Gtk.ApplicationWindow):
         self._pending_join_mod_ids = []
         self._pending_join_mod_names_by_id = {}
         self._pending_join_attempt_id = 0
+        # (attempt_id, CustomServer, add_favourite) saved once DayZ is detected.
+        self._pending_direct_connect = None
         self._join_attempts = JoinAttemptTracker()
         self._join_preparation_leases = {}
         self._join_popup_presentation = JoinPopupPresentationController(
@@ -851,6 +860,10 @@ class DZLLWindow(Gtk.ApplicationWindow):
         # Update card (extracted)
         self.update_ui = UpdateUI(self)
         self.update_revealer = self.update_ui.build(overlay)
+
+        # Direct Connect card (join a server by IP and game port)
+        self.direct_connect_ui = DirectConnectUI(self)
+        self.direct_connect_ui.build(overlay)
 
         self.restart_learning_notice_ui = RestartLearningNoticeUI(self)
         self.restart_learning_notice_revealer = self.restart_learning_notice_ui.build(overlay)
@@ -2664,6 +2677,13 @@ class DZLLWindow(Gtk.ApplicationWindow):
             update_ui = getattr(self, "update_ui", None)
             if update_ui is not None:
                 update_ui.shutdown()
+        except Exception:
+            pass
+
+        try:
+            direct_connect_ui = getattr(self, "direct_connect_ui", None)
+            if direct_connect_ui is not None:
+                direct_connect_ui.shutdown()
         except Exception:
             pass
 
@@ -9519,6 +9539,118 @@ class DZLLWindow(Gtk.ApplicationWindow):
             pass
 
     # ----------------------------
+    # Direct Connect
+    # ----------------------------
+    def _on_direct_connect_clicked(self, *_args):
+        ui = getattr(self, "direct_connect_ui", None)
+        if ui is not None:
+            ui.open()
+
+    def _build_custom_server_object(self, record: CustomServer):
+        """One browser row for ``record``, built by the normal row builder."""
+        state = defaultdict(int)
+        state.update(
+            records={}, cache_candidate={}, objects=[], obj_by_key={}, live_defaults={},
+            cache_needs_repair=False, sort_snapshot_now_ts=int(time.time()),
+        )
+        DZLLWindow._build_startup_batched_row(self, state, record.to_db_row())
+        obj = state["objects"][0]
+        obj.custom = True
+        live_default = state["live_defaults"].get(record.key, {"hide_high_ping": False, "offline": True})
+        return obj, live_default
+
+    def _apply_custom_record_to_row(self, obj: ServerObject, record: CustomServer) -> None:
+        """Refresh a custom row's name, map and mods from a freshly checked record."""
+        if record.name:
+            obj.name = record.name
+            obj.name_lc = record.name.strip().lower()
+            obj.search_blob = f"{obj.name_lc}\n{getattr(obj, 'ipport_lc', record.key)}"
+            obj.is_likely_test_server = self._is_likely_test_server_name(record.name)
+        if record.map:
+            obj.map_name = standardize_map(record.map)
+        mods_json = record.mods_json()
+        if mods_json != obj.mods_json:
+            obj.mods_json = mods_json
+            _count, preview = parse_mods_preview(mods_json, max_names=8)
+            obj.mod_count = len(record.mods)
+            obj.mods_preview = preview
+            obj.mod_search_index = build_server_mod_index(mods_json)
+
+    def _direct_connect_join(self, probe, qport_source: str, add_favorite: bool) -> None:
+        """Join a server checked by the Direct Connect card through the normal Join."""
+        key = fav_key(probe.ip, probe.gport)
+        store = getattr(self, "custom_servers", None)
+        previous = store.get(key) if store is not None else None
+        now = int(time.time())
+        try:
+            record = CustomServer.create(
+                ip=probe.ip, gport=probe.gport, qport=probe.qport, qport_source=qport_source,
+                name=probe.name, map=probe.map, mods=probe.verdict.mods,
+                added_at=previous.added_at if previous is not None and previous.added_at else now,
+                last_verified_at=now,
+            )
+        except ValueError as exc:
+            logger.warning("Direct Connect record rejected: %s", exc)
+            self._set_server_companion_join_status("Could not use this server's details.", flash=True)
+            return
+        obj = self._obj_by_key.get(key)
+        if obj is not None and key in getattr(self, "_custom_server_injected_keys", frozenset()):
+            self._apply_custom_record_to_row(obj, record)
+        else:
+            obj, _live_default = self._build_custom_server_object(record)
+        self._pending_direct_connect = None
+        self._join_server_for_obj(obj)
+        attempt_id = int(getattr(self, "_pending_join_attempt_id", 0) or 0)
+        if attempt_id and getattr(self, "_pending_last_played_obj", None) is obj:
+            self._pending_direct_connect = (attempt_id, record, bool(add_favorite))
+
+    def _commit_direct_connect_join(self, record: CustomServer, add_favorite: bool) -> bool:
+        """DayZ is running: save the server, favourite it if asked, show its row."""
+        key = record.key
+        store = getattr(self, "custom_servers", None)
+        if store is not None:
+            store.upsert(record)
+            try:
+                save_custom_servers(store)
+            except (CustomServerStoreReadOnly, OSError) as exc:
+                logger.warning("Direct Connect server not saved: %s", exc)
+        if add_favorite and not bool(self.favorites.get(key, False)):
+            self.favorites[key] = True
+            try:
+                save_favorites(self.favorites)
+            except Exception:
+                logger.exception("Could not save favourites")
+        obj = self._obj_by_key.get(key)
+        injected = getattr(self, "_custom_server_injected_keys", frozenset())
+        if obj is None:
+            self._custom_server_injected_keys = frozenset(injected | {key})
+            obj, live_default = self._build_custom_server_object(record)
+            self.store.splice(int(self.store.get_n_items()), 0, [obj])
+            self._obj_by_key[key] = obj
+            self.live.setdefault(key, live_default)
+        elif key in injected:
+            self._apply_custom_record_to_row(obj, record)
+        else:
+            return False  # a database row owns this key
+        obj.fav = bool(self.favorites.get(key, False))
+        self._on_filter_changed(reason="direct-connect")
+        try:
+            sorter = getattr(self, "sorter", None)
+            if sorter is not None:
+                sorter.changed(Gtk.SorterChange.DIFFERENT)
+        except Exception:
+            pass
+        try:
+            self._apply_titlebar_counts()
+        except Exception:
+            pass
+        try:
+            self._submit_live_batch([key], reason="direct-connect")
+        except Exception:
+            logger.exception("Direct Connect live refresh failed")
+        return False
+
+    # ----------------------------
     # Favorites
     # ----------------------------
     def _toggle_favorite_for_obj(self, obj: ServerObject):
@@ -9667,6 +9799,9 @@ class DZLLWindow(Gtk.ApplicationWindow):
         self._pending_join_mod_ids = []
         self._pending_join_mod_names_by_id = {}
         self._pending_join_attempt_id = 0
+        pending_dc = getattr(self, "_pending_direct_connect", None)
+        if pending_dc is not None and int(pending_dc[0]) == int(attempt_id):
+            self._pending_direct_connect = None
         return True
 
     def _remember_join_preparation_lease(self, attempt_id: int, lease) -> None:
@@ -10386,6 +10521,15 @@ class DZLLWindow(Gtk.ApplicationWindow):
                     GLib.idle_add(_mark_last_played)
             except Exception:
                 pass
+
+            # GAME STARTED -> save a Direct Connect server (after last played).
+            try:
+                pending_dc = getattr(self, "_pending_direct_connect", None)
+                if pending_dc is not None and int(pending_dc[0]) == int(attempt_id):
+                    self._pending_direct_connect = None
+                    GLib.idle_add(self._commit_direct_connect_join, pending_dc[1], pending_dc[2])
+            except Exception:
+                logger.exception("Could not schedule the Direct Connect save")
 
             # GAME STARTED -> mark this join's required mods as used.
             try:
