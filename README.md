@@ -230,9 +230,9 @@ To join a server that isn't in the server list, click **DIRECT CONNECT** in the 
 
 - DZLL asks Steam for the server's query port. If Steam has no record of the server, DZLL asks you for it.
 - DZLL checks it is the right server, reads its mod list, shows its name and asks you to confirm before the normal Join.
-- Servers whose mods aren't all on the Steam Workshop can't be joined this way, because DZLL can't download those mods.
+- Mods the server lists without a Workshop ID can't be downloaded. DZLL names them on the card and joins with the server's other mods; most servers don't need them. A server that sends an incomplete mod list can't be joined this way.
 - Once DayZ starts, the server is saved and, if you ticked **Add to favourites**, shown in your favourites with a **blue** star. Yellow stars stay above blue ones when favourites are pinned or shown.
-- Joining a saved server checks it and its mods again first.
+- Joining a saved server, or downloading its mods in the background, checks it and its mods again first.
 - Clicking a blue star asks whether to **hide** the server (its details are kept) or **forget** it. Saved servers are in `~/.config/dzll/custom_servers.json`.
 
 ---
