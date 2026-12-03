@@ -95,7 +95,7 @@ def test_preflight_detail_shown_only_while_waiting():
 def test_repeated_identical_wait_is_not_rerendered():
     reducer = new_reducer()
     event = dict(type="preflight", message="Waiting for Steam login...",
-                 detail="Waiting for Steam login…")
+                 detail="If Steam is showing a login window, log in to continue.")
     assert reducer.apply(raw(**event)).snapshot is not None
     assert reducer.apply(raw(**event)).snapshot is None
 
@@ -140,3 +140,31 @@ def test_window_renderer_sends_two_line_wait_text():
     assert text == "Waiting for Steam…\nSteam is verifying DayZ files, please wait..."
     assert kw["immediate"] is True
     assert rendered == [snapshot]
+
+
+def test_detail_never_repeats_the_heading():
+    snapshot = new_reducer().apply(raw(
+        type="preflight", message="Waiting for Steam...", detail="Waiting for Steam…",
+    )).snapshot
+    assert snapshot.stage_text == "Waiting for Steam…"
+    assert snapshot.detail == ""
+
+
+def test_server_companion_gets_only_the_first_line():
+    from types import SimpleNamespace
+
+    from dzll_launcher.window import DZLLWindow
+
+    statuses = []
+    rendered = []
+    fake = SimpleNamespace(
+        _join_preparation_overlay_ui=SimpleNamespace(
+            render_status=lambda text, error=False: rendered.append(text),
+        ),
+        _set_server_companion_join_status=lambda text, flash=False: statuses.append(text),
+    )
+    DZLLWindow._steam_ugc_render_status(
+        fake, "Waiting for Steam…\nSteam is updating Proton 11.0, please wait...",
+    )
+    assert rendered == ["Waiting for Steam…\nSteam is updating Proton 11.0, please wait..."]
+    assert statuses == ["Waiting for Steam…"]

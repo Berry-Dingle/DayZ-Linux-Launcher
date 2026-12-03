@@ -560,10 +560,8 @@ class SteamStartWatch:
         ):
             name = content.app_name or f"app {content.app_id}"
             return f"Steam is updating {name}, please wait..."
-        if boot_fresh:
-            return "Starting Steam…"
         if running and now - self._last_activity_at >= self._quiet_s:
-            return "Waiting for Steam login…"
-        if running:
-            return "Starting Steam…"
-        return "Waiting for Steam…"
+            return "If Steam is showing a login window, log in to continue."
+        # Only add a line that says more than the heading ("Waiting for
+        # Steam…"); "Starting Steam…" under it read as a repeat.
+        return ""

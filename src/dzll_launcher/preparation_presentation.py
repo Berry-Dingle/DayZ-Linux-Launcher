@@ -94,6 +94,8 @@ class PreparationPresentationReducer:
             phase = JoinPopupPhase.WAITING_STEAM if waiting else JoinPopupPhase.CHECKING
             text = "Waiting for Steam…" if waiting else "Checking & Preparing Mods for Join..."
             detail = str(payload.get("detail") or "").strip() if waiting else ""
+            if detail.rstrip(".…") == text.rstrip(".…"):
+                detail = ""  # never repeat the heading
             return self._accept(PreparationPresentationSnapshot(
                 self.operation_id, "steam_client", phase, text, detail=detail,
             ))

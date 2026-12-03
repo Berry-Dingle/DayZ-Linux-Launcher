@@ -1759,7 +1759,11 @@ class DZLLWindow(Gtk.ApplicationWindow):
                 pass
         self._join_preparation_overlay_ui.render_status(text, error=error)
         try:
-            self._set_server_companion_join_status(text, flash=bool(error))
+            # Server Companion keeps a one-line status; the popup's wait
+            # detail (second line) stays in the popup.
+            self._set_server_companion_join_status(
+                text.split("\n", 1)[0], flash=bool(error),
+            )
         except Exception:
             pass
         return False

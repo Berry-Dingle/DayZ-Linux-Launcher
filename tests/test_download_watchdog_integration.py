@@ -396,7 +396,7 @@ def test_start_watch_running_steam_waits_for_login_until_cap():
         if clock.now >= 900:
             break
         assert verdict.timeout is None
-    assert verdict.detail == "Waiting for Steam login…"
+    assert verdict.detail == "If Steam is showing a login window, log in to continue."
     clock.now = 900
     assert watch.observe(process_running=True).timeout == StartTimeout.CAP
 
@@ -426,7 +426,8 @@ def test_start_watch_process_appearing_counts_as_activity():
     watch = SteamStartWatch(clock=clock)
     watch.observe(process_running=False)
     clock.now = 100
-    assert watch.observe(process_running=True).detail == "Starting Steam…"
+    # Activity, but nothing more specific than the heading: no detail.
+    assert watch.observe(process_running=True).detail == ""
 
 
 def test_start_watch_reader_errors_are_no_information():
@@ -519,7 +520,10 @@ def test_preflight_running_steam_waits_until_cap(monkeypatch):
     )
     assert events[-1]["start_wait"] == "cap"
     assert 900 <= clock.now - 1000 < 910
-    assert any(e.get("detail") == "Waiting for Steam login…" for e in events)
+    assert any(
+        e.get("detail") == "If Steam is showing a login window, log in to continue."
+        for e in events
+    )
 
 
 def test_preflight_explicit_timeout_keeps_fixed_total(monkeypatch):
@@ -567,3 +571,21 @@ def test_reporting_watchdog_survives_an_internal_error(monkeypatch):
     monkeypatch.setattr(watch._watchdog, "tick", broken)
     assert watch.tick().kind == VerdictKind.CONTINUE
     assert watch.timeout_event() is None
+
+
+def test_start_watch_without_steam_or_activity_adds_no_detail():
+    clock = Clock(0.0)
+    watch = SteamStartWatch(clock=clock)
+    clock.now = 10
+    # The heading already says "Waiting for Steam…"; no repeated detail.
+    assert watch.observe(process_running=False).detail == ""
+
+
+def test_start_watch_running_steam_adds_no_detail_until_login_hint():
+    clock = Clock(0.0)
+    watch = SteamStartWatch(clock=clock)
+    for now in (3, 30, 90, 119):
+        clock.now = now
+        assert watch.observe(process_running=True).detail == ""
+    clock.now = 121
+    assert watch.observe(process_running=True).detail.startswith("If Steam is showing a login window")
