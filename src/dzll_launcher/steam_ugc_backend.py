@@ -26,6 +26,8 @@ from pathlib import Path
 from typing import Callable, Iterable
 
 from .workshop_path_safety import safe_native_workshop_mutation_path
+from . import download_watchdog as _download_watchdog
+from . import steam_content_log as _steam_content_log
 
 
 logger = logging.getLogger(__name__)
@@ -812,6 +814,7 @@ class CooperativeUGCSession:
         cancel_cleanup_ids=None,
         on_event=None,
         progress_cb=None,
+        watchdog=None,
     ) -> tuple[bool, int | None]:
         command_name = {
             "state": "query_state",
@@ -841,7 +844,13 @@ class CooperativeUGCSession:
             try:
                 self._start()
                 if not self._wait_until_ready(
-                    timeout=timeout,
+                    # With a watchdog, ``timeout`` is the 12 h helper
+                    # backstop; session start keeps a short limit.
+                    timeout=(
+                        min(float(timeout), 120.0)
+                        if watchdog is not None and timeout is not None
+                        else timeout
+                    ),
                     cancel_event=cancel_event,
                 ):
                     return False, self._proc.poll()
@@ -897,7 +906,19 @@ class CooperativeUGCSession:
                             "shutdown" if self._close_requested.is_set() else "user"
                         )
                         deadline = time.monotonic() + 5.0
-                    if deadline is not None and time.monotonic() >= deadline and not cancel_sent:
+                    watchdog_expired = False
+                    if watchdog is not None and not cancel_sent:
+                        watchdog_expired = (
+                            watchdog.tick().kind
+                            == _download_watchdog.VerdictKind.TIMEOUT
+                        )
+                    if (
+                        (
+                            watchdog_expired
+                            or (deadline is not None and time.monotonic() >= deadline)
+                        )
+                        and not cancel_sent
+                    ):
                         cancel_id = self._next_id("timeout-cancel")
                         cancel_message = {
                             "command": "cancel",
@@ -1373,9 +1394,13 @@ def _run_helper_json_lines(
     on_event: Callable[[dict], None] | None = None,
     progress_cb=None,
     strict_native_environment: bool = False,
+    watchdog=None,
 ) -> tuple[bool, int | None]:
     session = None if strict_native_environment else active_ugc_session()
     if session is not None:
+        session_kwargs = {}
+        if watchdog is not None:
+            session_kwargs["watchdog"] = watchdog
         return session.run_command(
             command,
             timeout=timeout,
@@ -1384,6 +1409,7 @@ def _run_helper_json_lines(
             cancel_cleanup_ids=cancel_cleanup_ids,
             on_event=on_event,
             progress_cb=progress_cb,
+            **session_kwargs,
         )
     cmd = _helper_cmd(command, appid=appid, timeout=timeout, mod_ids=mod_ids)
     try:
@@ -1471,6 +1497,14 @@ def _run_helper_json_lines(
                 eprint(f"[steam-ugc-backend] helper {command} timed out")
                 return False, proc.poll()
 
+            if (
+                watchdog is not None
+                and watchdog.tick().kind == _download_watchdog.VerdictKind.TIMEOUT
+            ):
+                _stop_helper_process(proc, command=command, progress_cb=progress_cb)
+                eprint(f"[steam-ugc-backend] helper {command} stopped by the download watchdog")
+                return False, proc.poll()
+
             try:
                 line = stdout_q.get(timeout=0.2)
             except queue.Empty:
@@ -1531,12 +1565,17 @@ def _progress(progress_cb, event: dict) -> None:
 
 
 def _ugc_preflight_event(progress_cb, message: str, *, ok=None, reason: str = "", error: bool = False,
-                         helper_code=None, helper_message=None, helper_returncode=None) -> None:
+                         helper_code=None, helper_message=None, helper_returncode=None,
+                         detail: str | None = None, start_wait: str | None = None) -> None:
     event = {
         "backend": "steam_ugc",
         "type": "preflight",
         "message": str(message or ""),
     }
+    if detail:
+        event["detail"] = str(detail)
+    if start_wait:
+        event["start_wait"] = str(start_wait)
     if ok is not None:
         event["ok"] = bool(ok)
     if reason:
@@ -1570,8 +1609,17 @@ def _run_ugc_native_steam_preflight(
     progress_cb=None,
     allow_start_steam: bool = True,
     launch_policy=None,
-    timeout_s: float = UGC_PREFLIGHT_TIMEOUT_S,
+    timeout_s: float | None = None,
 ) -> bool:
+    """Wait until native Steam can answer a UGC state probe.
+
+    ``timeout_s=None`` (the default) uses the Steam-aware start wait
+    (``download_watchdog.SteamStartWatch``): it keeps waiting while Steam
+    visibly works (self-update, logs, process start, probe changes), allows
+    a running Steam up to the 15 min cap (it may be waiting for login), and
+    gives up after 120 s quiet without a Steam process. A number keeps the
+    old fixed total.
+    """
     if cancel_event is not None and cancel_event.is_set():
         _ugc_preflight_event(
             progress_cb, "Steam startup cancelled.",
@@ -1598,6 +1646,8 @@ def _run_ugc_native_steam_preflight(
         _ugc_preflight_event(progress_cb, message, ok=False, reason="steam_process_check_failed", error=True)
         eprint(f"[Steam UGC] {message}")
         return False
+
+    start_watch = _steam_start_watch() if timeout_s is None else None
 
     try:
         native_running = is_native_steam_running()
@@ -1650,27 +1700,53 @@ def _run_ugc_native_steam_preflight(
         eprint(f"[Steam UGC] {message}")
         return False
 
-    deadline = time.monotonic() + max(1.0, float(timeout_s))
-    last_message_at = 0.0
+    deadline = (
+        time.monotonic() + max(1.0, float(timeout_s))
+        if start_watch is None else None
+    )
+    # Fixed mode keeps its original first-message timing.
+    last_message_at = None if start_watch is not None else 0.0
     attempt = 0
     last_probe_error = None
     last_probe_error_rc = None
     last_probe_rc = None
-    while time.monotonic() < deadline:
+    start_timeout = None
+
+    def time_left() -> float:
+        if start_watch is not None:
+            return start_watch.remaining()
+        return deadline - time.monotonic()
+
+    while start_watch is not None or time.monotonic() < deadline:
         if cancel_event is not None and cancel_event.is_set():
             _ugc_preflight_event(progress_cb, "Steam startup cancelled.", ok=False, reason="cancelled", error=True)
             return False
 
         now = time.monotonic()
-        if now - last_message_at >= UGC_PREFLIGHT_RETRY_S:
+        if last_message_at is None or now - last_message_at >= UGC_PREFLIGHT_RETRY_S:
             try:
                 native_running = is_native_steam_running()
             except Exception:
                 native_running = False
-            _ugc_preflight_event(progress_cb, "Waiting for Steam login..." if native_running else "Waiting for Steam...")
+            message = "Waiting for Steam login..." if native_running else "Waiting for Steam..."
+            if start_watch is not None:
+                probe_key = None
+                if last_probe_error is not None:
+                    probe_key = (last_probe_error.get("code"), last_probe_error.get("message"))
+                elif last_probe_rc is not None:
+                    probe_key = ("rc", last_probe_rc)
+                verdict = start_watch.observe(
+                    process_running=native_running, probe_error=probe_key,
+                )
+                if verdict.timeout is not None:
+                    start_timeout = verdict.timeout
+                    break
+                _ugc_preflight_event(progress_cb, message, detail=verdict.detail)
+            else:
+                _ugc_preflight_event(progress_cb, message)
             last_message_at = now
 
-        remaining = max(0.1, deadline - time.monotonic())
+        remaining = max(0.1, time_left())
         probe_timeout = min(UGC_PREFLIGHT_PROBE_TIMEOUT_S, remaining)
         attempt += 1
         probe_error = []
@@ -1695,7 +1771,7 @@ def _run_ugc_native_steam_preflight(
             _ugc_preflight_event(progress_cb, "Steam is ready.", ok=True, reason="ready")
             return True
 
-        sleep_for = min(UGC_PREFLIGHT_RETRY_S, max(0.0, deadline - time.monotonic()))
+        sleep_for = min(UGC_PREFLIGHT_RETRY_S, max(0.0, time_left()))
         if sleep_for > 0 and not _cancel_aware_wait(cancel_event, sleep_for):
             _ugc_preflight_event(
                 progress_cb, "Steam startup cancelled.",
@@ -1703,7 +1779,10 @@ def _run_ugc_native_steam_preflight(
             )
             return False
 
-    message = "Steam did not become ready. Please make sure native Steam is running and logged in."
+    if start_watch is not None:
+        message = _download_watchdog.STEAM_START_TIMEOUT_MESSAGE
+    else:
+        message = "Steam did not become ready. Please make sure native Steam is running and logged in."
     helper_code = None
     helper_message = None
     if last_probe_error is not None:
@@ -1717,9 +1796,36 @@ def _run_ugc_native_steam_preflight(
         progress_cb, message, ok=False, reason="steam_not_ready", error=True,
         helper_code=helper_code, helper_message=helper_message,
         helper_returncode=last_probe_error_rc if last_probe_error is not None else last_probe_rc,
+        start_wait=start_timeout.value if start_timeout is not None else None,
     )
     eprint(f"[Steam UGC] {message}")
     return False
+
+
+def _steam_start_watch():
+    """A ``SteamStartWatch`` following the native Steam logs."""
+    try:
+        paths = _steam_content_log.steam_log_paths()
+    except Exception:
+        paths = None
+    content_path, bootstrap_path = paths if paths else (None, None)
+    bootstrap = _steam_content_log.SteamBootstrapMonitor(
+        bootstrap_path, clock=lambda: time.monotonic(),
+    )
+    content = _steam_content_log.SteamContentMonitor(
+        content_path, clock=lambda: time.monotonic(),
+    )
+    # Start following now, so lines written while Steam starts are seen.
+    try:
+        bootstrap.start()
+        content.start()
+    except Exception:
+        pass
+    return _download_watchdog.SteamStartWatch(
+        clock=lambda: time.monotonic(),
+        read_bootstrap=bootstrap.poll,
+        read_content=content.poll,
+    )
 
 
 def _normalize_ugc_snapshot(event: dict) -> dict:
@@ -2187,7 +2293,7 @@ def wait_for_ugc_ready(
     progress_cb=None,
     allow_start_steam: bool = True,
     launch_policy=None,
-    timeout_s: float = UGC_PREFLIGHT_TIMEOUT_S,
+    timeout_s: float | None = None,
 ) -> bool:
     ids = _dedupe_sorted_ids(mod_ids)
     if not ids:
@@ -2199,7 +2305,7 @@ def wait_for_ugc_ready(
         progress_cb=progress_cb,
         allow_start_steam=bool(allow_start_steam),
         launch_policy=launch_policy,
-        timeout_s=float(timeout_s),
+        timeout_s=float(timeout_s) if timeout_s is not None else None,
     )
 
 
@@ -4058,6 +4164,95 @@ def delete_ugc_mod_local_files_after_unsubscribe(
         return result
 
 
+class _ReportingDownloadWatchdog:
+    """A ``DownloadWatchdog`` for one ``subscribe-download`` command.
+
+    Follows Steam's content log, reports phase changes as ``steam_busy``
+    progress events and remembers the timeout verdict, if any.
+    """
+
+    def __init__(self, item_ids, *, progress_cb=None, log_paths=None) -> None:
+        self._progress_cb = progress_cb
+        if log_paths is None:
+            log_paths = _steam_content_log.steam_log_paths()
+        content_path = log_paths[0] if log_paths else None
+        self._monitor = _steam_content_log.SteamContentMonitor(
+            content_path, clock=lambda: time.monotonic(),
+        )
+        self._watchdog = _download_watchdog.DownloadWatchdog(
+            item_ids,
+            clock=lambda: time.monotonic(),
+            read_steam_activity=self._monitor.poll,
+        )
+        self.timeout_verdict = None
+
+    def on_item_event(self, event: dict) -> None:
+        try:
+            self._watchdog.on_item_event(event)
+        except Exception as exc:
+            eprint(f"[Steam UGC] Download watchdog ignored an item event: {exc}")
+
+    def tick(self):
+        try:
+            verdict = self._watchdog.tick()
+        except Exception as exc:
+            # A watchdog bug must not fail the helper session; the helper's
+            # own backstop still ends the command.
+            if not getattr(self, "_tick_error_logged", False):
+                self._tick_error_logged = True
+                eprint(f"[Steam UGC] Download watchdog failed: {exc}")
+            return _download_watchdog.WatchdogVerdict(
+                _download_watchdog.VerdictKind.CONTINUE,
+                _download_watchdog.WatchdogPhase.DOWNLOADING,
+            )
+        kinds = _download_watchdog.VerdictKind
+        phases = _download_watchdog.WatchdogPhase
+        if verdict.kind == kinds.PHASE_CHANGED:
+            activity = verdict.activity
+            waiting = verdict.phase in (phases.WAITING_FOR_STEAM, phases.NOT_STARTED)
+            _progress(self._progress_cb, {
+                "backend": "steam_ugc",
+                "type": "steam_busy",
+                "phase": verdict.phase.value,
+                "message": (
+                    _download_watchdog.waiting_detail(verdict) if waiting else ""
+                ),
+                "app_id": activity.app_id if activity is not None and activity.busy else None,
+                "app_name": (
+                    activity.app_name if activity is not None and activity.busy else None
+                ),
+            })
+            _log_event(
+                self._progress_cb,
+                f"[Steam UGC] Download watchdog phase: {verdict.phase.value}",
+                phase=verdict.phase.value,
+                app_id=activity.app_id if activity is not None else None,
+            )
+        elif verdict.kind == kinds.TIMEOUT and self.timeout_verdict is None:
+            self.timeout_verdict = verdict
+            _log_event(
+                self._progress_cb,
+                f"[Steam UGC] Download watchdog timeout: {verdict.reason.value}",
+                reason=verdict.reason.value,
+                phase=verdict.phase.value,
+                known_total_bytes=verdict.known_total_bytes,
+                rate_bps=verdict.rate_bps,
+            )
+        return verdict
+
+    def timeout_event(self) -> dict | None:
+        verdict = self.timeout_verdict
+        if verdict is None:
+            return None
+        return {
+            "backend": "steam_ugc",
+            "type": "error",
+            "ok": False,
+            "reason": verdict.reason.value,
+            "message": _download_watchdog.timeout_message(verdict),
+        }
+
+
 def run_ugc_install(
     mod_ids,
     *,
@@ -4069,7 +4264,11 @@ def run_ugc_install(
     allow_start_steam: bool = True,
     launch_policy=None,
     timeout: float = 3600,
+    download_watchdog: bool = False,
 ) -> bool:
+    """With ``download_watchdog``, the ``subscribe-download`` command is
+    ended by the Steam-aware watchdog (``download_watchdog.py``) and
+    ``timeout`` is only the helper's backstop."""
     ids = _dedupe_sorted_ids(mod_ids)
     if not ids:
         return True
@@ -4104,7 +4303,7 @@ def run_ugc_install(
             progress_cb=progress_cb,
             allow_start_steam=bool(allow_start_steam),
             launch_policy=launch_policy,
-            timeout_s=UGC_PREFLIGHT_TIMEOUT_S,
+            timeout_s=None,
         ):
             _progress(progress_cb, {"type": "done", "ok": False, "reason": "preflight_failed", "sessions": [s.event() for s in sessions.values()]})
             return False
@@ -4190,10 +4389,17 @@ def run_ugc_install(
                     )
             return True
 
+        watch = (
+            _ReportingDownloadWatchdog(not_ready, progress_cb=progress_cb)
+            if download_watchdog else None
+        )
+
         def on_install_event(event: dict) -> None:
             event_type = event.get("type")
             if event_type in ("item", "request"):
                 event = _normalize_ugc_snapshot(event)
+                if watch is not None and event_type == "item":
+                    watch.on_item_event(event)
                 mid = _strict_cleanup_workshop_item_id(event.get("id"))
                 session = sessions.get(mid)
                 if session is not None:
@@ -4229,6 +4435,7 @@ def run_ugc_install(
                 publish_cancel_handoff(helper_attempted)
             _progress(progress_cb, {"type": "helper_event", "event": event})
 
+        watchdog_kwargs = {"watchdog": watch} if watch is not None else {}
         ok, _rc = _run_helper_json_lines(
             "subscribe-download",
             appid=appid,
@@ -4238,6 +4445,7 @@ def run_ugc_install(
             cancel_cleanup_ids=parent_cleanup_allowlist,
             on_event=on_install_event,
             progress_cb=progress_cb,
+            **watchdog_kwargs,
         )
 
         if cancel_event is not None and cancel_event.is_set():
@@ -4291,6 +4499,9 @@ def run_ugc_install(
             sessions, appid=appid, progress_cb=progress_cb,
             only_ids=cleanup_candidates,
         )
+        timeout_event = watch.timeout_event() if watch is not None else None
+        if timeout_event is not None:
+            _progress(progress_cb, timeout_event)
         _progress(progress_cb, {"type": "done", "ok": False, "installed": installed, "ready": ready, "failed": failed, "sessions": [s.event() for s in sessions.values()]})
         return False
     except KeyboardInterrupt:

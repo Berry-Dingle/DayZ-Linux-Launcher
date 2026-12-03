@@ -422,3 +422,148 @@ def waiting_detail(verdict: WatchdogVerdict) -> str:
         name = activity.app_name or f"app {activity.app_id}"
         return f"Steam is updating {name}. Your mods will download after."
     return "Steam hasn't started your mods yet."
+
+
+# ---------------------------------------------------------------------------
+# Stage A: waiting for Steam to start (design section 14.1; operator
+# decisions 14.3, 2026-12-03)
+# ---------------------------------------------------------------------------
+
+STEAM_START_QUIET_S = 120
+STEAM_START_CAP_S = 15 * 60
+
+STEAM_START_TIMEOUT_MESSAGE = (
+    "Steam didn't finish starting. If it's showing a login or update window, "
+    "finish that, then press Join again."
+)
+
+
+class StartTimeout(str, Enum):
+    QUIET = "quiet"
+    CAP = "cap"
+
+
+@dataclass(frozen=True)
+class StartVerdict:
+    timeout: StartTimeout | None
+    detail: str
+
+
+class SteamStartWatch:
+    """Decides how long to wait for Steam to become ready.
+
+    - Activity resets the quiet timer: a new bootstrap-log line, a new
+      content-log activity line, the Steam process appearing, or the
+      readiness probe's error changing.
+    - While the Steam process is running, there is no quiet timeout (it may
+      be waiting for the player to log in); only the cap applies.
+    - Without a running Steam process, ``quiet_s`` without activity ends
+      the wait.
+    - ``cap_s`` from the start always ends it.
+    """
+
+    def __init__(
+        self,
+        *,
+        clock: Callable[[], float],
+        read_bootstrap: Callable[[], object] | None = None,
+        read_content: Callable[[], SteamActivity | None] | None = None,
+        quiet_s: float = STEAM_START_QUIET_S,
+        cap_s: float = STEAM_START_CAP_S,
+    ) -> None:
+        self._clock = clock
+        self._read_bootstrap = read_bootstrap
+        self._read_content = read_content
+        self._quiet_s = float(quiet_s)
+        now = clock()
+        self._started_at = now
+        self._cap_at = now + float(cap_s)
+        self._last_activity_at = now
+        self._process_running: bool | None = None
+        self._probe_key: object = None
+        self._probe_seen = False
+        self._boot_seen_at: float | None = None
+        self._content_seen_at: float | None = None
+        self._boot = None
+        self._content: SteamActivity | None = None
+
+    def remaining(self) -> float:
+        return max(0.0, self._cap_at - self._clock())
+
+    def _activity(self, now: float) -> None:
+        self._last_activity_at = now
+
+    def _safe(self, reader):
+        if reader is None:
+            return None
+        try:
+            return reader()
+        except Exception:
+            return None
+
+    def observe(self, *, process_running: bool, probe_error: object = None) -> StartVerdict:
+        now = self._clock()
+        boot = self._safe(self._read_bootstrap)
+        if boot is not None:
+            self._boot = boot
+            seen = getattr(boot, "last_activity_at", None)
+            if seen is not None and (self._boot_seen_at is None or seen > self._boot_seen_at):
+                self._boot_seen_at = seen
+                self._activity(now)
+        content = self._safe(self._read_content)
+        if content is not None:
+            self._content = content
+            seen = content.last_activity_at
+            if seen is not None and (self._content_seen_at is None or seen > self._content_seen_at):
+                fresh = now - seen <= self._quiet_s
+                first = self._content_seen_at is None
+                self._content_seen_at = seen
+                if fresh or not first:
+                    self._activity(now)
+        running = bool(process_running)
+        if running and self._process_running is False:
+            self._activity(now)
+        self._process_running = running
+        if self._probe_seen and probe_error != self._probe_key:
+            self._activity(now)
+        self._probe_key = probe_error
+        self._probe_seen = True
+
+        if now >= self._cap_at:
+            return StartVerdict(StartTimeout.CAP, self._detail(now, running))
+        if not running and now - self._last_activity_at >= self._quiet_s:
+            return StartVerdict(StartTimeout.QUIET, self._detail(now, running))
+        return StartVerdict(None, self._detail(now, running))
+
+    def _detail(self, now: float, running: bool) -> str:
+        from .steam_content_log import BootstrapStage
+
+        boot = self._boot
+        boot_fresh = (
+            boot is not None
+            and self._boot_seen_at is not None
+            and now - self._boot_seen_at <= self._quiet_s
+        )
+        if boot_fresh:
+            stage = getattr(boot, "stage", None)
+            if stage == BootstrapStage.DOWNLOADING and getattr(boot, "total_kb", 0) > 0:
+                done_mb = round(boot.done_kb / 1000)
+                total_mb = round(boot.total_kb / 1000)
+                return f"Steam is updating itself ({done_mb} of {total_mb} MB)…"
+            if stage == BootstrapStage.INSTALLING:
+                return "Steam is installing its update…"
+        content = self._content
+        if (
+            content is not None
+            and content.busy
+            and content.is_fresh(now, self._quiet_s)
+        ):
+            name = content.app_name or f"app {content.app_id}"
+            return f"Steam is updating {name}…"
+        if boot_fresh:
+            return "Starting Steam…"
+        if running and now - self._last_activity_at >= self._quiet_s:
+            return "Waiting for Steam login…"
+        if running:
+            return "Starting Steam…"
+        return "Waiting for Steam…"

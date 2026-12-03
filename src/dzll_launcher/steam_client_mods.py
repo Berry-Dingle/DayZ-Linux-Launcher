@@ -4,6 +4,7 @@
 import logging
 from typing import Callable, List
 
+from .download_watchdog import HELPER_BACKSTOP_S
 from .workshop_mods import DAYZ_APPID
 from .steam_ugc_backend import (
     active_ugc_session,
@@ -12,7 +13,6 @@ from .steam_ugc_backend import (
     run_ugc_install,
 )
 
-STEAM_CLIENT_STALL_TIMEOUT_S = 60 * 60
 logger = logging.getLogger(__name__)
 
 
@@ -163,7 +163,10 @@ def run_steam_client_install(
             names_by_id=names_by_id,
             allow_start_steam=bool(allow_start_steam),
             launch_policy=launch_policy,
-            timeout=STEAM_CLIENT_STALL_TIMEOUT_S,
+            # The Steam-aware download watchdog ends a stalled or stuck
+            # download; ``timeout`` is only the helper's 12 h backstop.
+            timeout=HELPER_BACKSTOP_S,
+            download_watchdog=True,
         )
     finally:
         if owns_ugc_session_activation:
