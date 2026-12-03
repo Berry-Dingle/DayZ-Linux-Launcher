@@ -19,7 +19,7 @@ from dzll_launcher import direct_connect as dc
 from dzll_launcher import custom_servers as custom_servers_module
 from dzll_launcher import direct_connect_ui, window
 from dzll_launcher.custom_servers import CustomServer, CustomServerStore
-from dzll_launcher.dayz_rules import VERDICT_OK, VERDICT_UNIDENTIFIED, DirectConnectModVerdict
+from dzll_launcher.dayz_rules import VERDICT_OK, VERDICT_TRUNCATED, VERDICT_UNIDENTIFIED, DirectConnectModVerdict
 from dzll_launcher.direct_connect_ui import DirectConnectUI
 from dzll_launcher.window import DZLLWindow, fav_key
 from dzll_launcher.workshop_mods import parse_mods_from_db
@@ -313,13 +313,66 @@ def test_card_steam_unreachable_offers_retry(card, monkeypatch):
 def test_card_blocked_mods_cannot_join(card, monkeypatch):
     ui, _host, joins = card
     monkeypatch.setattr(dc, "lookup_query_port", lambda ip, gport: dc.QueryPortLookup(dc.LOOKUP_FOUND, 27016))
-    verdict = DirectConnectModVerdict(VERDICT_UNIDENTIFIED, unidentified_names=("Repack",))
+    verdict = DirectConnectModVerdict(VERDICT_TRUNCATED, detail="cut off")
     monkeypatch.setattr(dc, "probe_server", lambda ip, gport, qport: dc.ServerProbe(
         dc.PROBE_MODS_BLOCKED, ip=ip, gport=gport, qport=qport, name="Modded", verdict=verdict))
     ui.address_entry.set_text(f"{IP}:2302")
     click(ui, "LOOK UP")
-    assert ui.state == "error" and labels(ui) == ["CLOSE"] and "Repack" in ui.sub_lbl.get_text()
+    assert ui.state == "error" and labels(ui) == ["CLOSE"] and "incomplete" in ui.sub_lbl.get_text()
     assert joins == []
+
+
+def unidentified_probe(ip, gport, qport, mods=((1559212036, "CF"),), name="Modded"):
+    verdict = DirectConnectModVerdict(VERDICT_UNIDENTIFIED, mods=tuple(mods), unidentified_names=("@Repack",))
+    return dc.ServerProbe(dc.PROBE_MODS_BLOCKED, ip=ip, gport=gport, qport=qport, name=name,
+                          players=0, max_players=10, verdict=verdict)
+
+
+def test_card_id_zero_mods_are_named_and_cancel_does_not_join(card, monkeypatch):
+    ui, _host, joins = card
+    monkeypatch.setattr(dc, "lookup_query_port", lambda ip, gport: dc.QueryPortLookup(dc.LOOKUP_FOUND, 27016))
+    monkeypatch.setattr(dc, "probe_server", unidentified_probe)
+    ui.address_entry.set_text(f"{IP}:2302")
+    click(ui, "LOOK UP")
+    assert ui.state == "confirm" and labels(ui) == ["JOIN", "CANCEL"]
+    assert "leave out 1 mod" in ui.detail_lbl.get_text() and "@Repack" in ui.detail_lbl.get_text()
+    click(ui, "CANCEL")
+    assert joins == []
+
+
+def test_card_id_zero_join_uses_the_remaining_mods(card, monkeypatch):
+    ui, _host, joins = card
+    monkeypatch.setattr(dc, "lookup_query_port", lambda ip, gport: dc.QueryPortLookup(dc.LOOKUP_FOUND, 27016))
+    monkeypatch.setattr(dc, "probe_server", unidentified_probe)
+    ui.address_entry.set_text(f"{IP}:2302")
+    click(ui, "LOOK UP")
+    click(ui, "JOIN")
+    (probe, source, fav), = joins
+    assert probe.verdict.mods == ((1559212036, "CF"),) and source == "steam" and fav is True
+
+
+def test_direct_connect_join_uses_only_mods_with_ids(monkeypatch, tmp_path):
+    host, _saved = join_host(monkeypatch, tmp_path)
+    started = []
+
+    def fake_join(obj):
+        started.append(obj)
+        host._pending_join_attempt_id = 3
+        host._pending_last_played_obj = obj
+
+    host._join_server_for_obj = fake_join
+    mods = ((1559212036, "CF"), (1828439124, "VPPAdminTools"))
+    DZLLWindow._direct_connect_join(host, unidentified_probe(IP, 2302, 27016, mods=mods), "steam", True)
+    assert parse_mods_from_db(started[0].mods_json) == list(mods)
+    assert host._pending_direct_connect[1].mods == mods
+
+
+def test_direct_connect_join_with_every_mod_unidentified(monkeypatch, tmp_path):
+    host, _saved = join_host(monkeypatch, tmp_path)
+    started = []
+    host._join_server_for_obj = started.append
+    DZLLWindow._direct_connect_join(host, unidentified_probe(IP, 2302, 27016, mods=()), "manual", False)
+    assert len(started) == 1 and parse_mods_from_db(started[0].mods_json) == []
 
 
 def test_card_server_already_in_db_uses_normal_join(card):
@@ -707,7 +760,7 @@ def test_rejoin_incomplete_mod_list_joins_with_saved_list(card, monkeypatch):
     assert joins == [("existing", obj)] and not ui.is_open()
 
 
-def test_rejoin_blocked_mods_do_not_join(card, monkeypatch):
+def test_rejoin_id_zero_mods_join_without_asking(card, monkeypatch):
     record = saved_record()
     obj = custom_row(record)
     ui, _host, joins = rejoin_card(card, record, obj)
@@ -715,7 +768,9 @@ def test_rejoin_blocked_mods_do_not_join(card, monkeypatch):
         dc.PROBE_MODS_BLOCKED, ip=ip, gport=gport, qport=qport, name="Saved",
         verdict=DirectConnectModVerdict(VERDICT_UNIDENTIFIED, unidentified_names=("Repack",))))
     ui.rejoin(record, obj)
-    assert ui.is_open() and ui.state == "error" and joins == []
+    assert not ui.is_open() and len(joins) == 1           # no question: unidentified mods are left out
+    probe, _source, fav = joins[0]
+    assert probe.verdict.mods == () and fav is True       # favourite follows the row's star
 
 
 def test_rejoin_offline_offers_retry_that_stays_a_rejoin(card, monkeypatch):
@@ -738,7 +793,7 @@ def test_open_after_rejoin_is_a_fresh_direct_connect(card, monkeypatch):
     obj = custom_row(record)
     ui, _host, joins = rejoin_card(card, record, obj)
     monkeypatch.setattr(dc, "probe_server", lambda ip, gport, qport: dc.ServerProbe(
-        dc.PROBE_MODS_BLOCKED, ip=ip, gport=gport, qport=qport, verdict=DirectConnectModVerdict(VERDICT_UNIDENTIFIED)))
+        dc.PROBE_MODS_BLOCKED, ip=ip, gport=gport, qport=qport, verdict=DirectConnectModVerdict(VERDICT_TRUNCATED)))
     ui.rejoin(record, obj)
     ui.close()
     ui.open()

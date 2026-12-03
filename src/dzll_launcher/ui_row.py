@@ -454,6 +454,9 @@ class ServerObject(GObject.Object):
     mod_count = GObject.Property(type=int, default=0)
     mods_preview = GObject.Property(type=str, default="")
     mods_json = GObject.Property(type=str, default="")  # raw DB JSON for workshop IDs
+    # Mods the server sends without a Workshop ID that the DB could not
+    # prove (DB ``mods_unresolved``): a tuple of names, or None.
+    mods_unresolved = GObject.Property(type=object, default=None)
 
     time = GObject.Property(type=str, default="")
     timewarp = GObject.Property(type=object, default=None)

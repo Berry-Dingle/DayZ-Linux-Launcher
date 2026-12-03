@@ -373,12 +373,32 @@ def test_policy_blocks_cut_off_list():
     assert verdict.status == VERDICT_TRUNCATED and verdict.mods == ()
 
 
-def test_policy_blocks_id_zero_and_names_it():
+def test_policy_flags_id_zero_names_it_and_keeps_the_rest():
     raw = mod_blob([(1559212036, "CF")]) + mod_blob([(0, "PrivateRepack")], id_len=0)[5:]
     raw = raw[:4] + bytes([2]) + raw[5:]  # mod count 2
     verdict = assess_direct_connect_rules(dict(chunk_rules(escape(raw), 127)))
-    assert verdict.status == VERDICT_UNIDENTIFIED
-    assert verdict.unidentified_names == ("PrivateRepack",) and verdict.mods == ()
+    assert verdict.status == VERDICT_UNIDENTIFIED and not verdict.ok
+    assert verdict.unidentified_names == ("PrivateRepack",)
+    assert verdict.mods == ((1559212036, "CF"),)          # JOIN ANYWAY uses these, no guess
+
+
+def test_policy_id_zero_still_filters_and_dedupes_the_rest():
+    verdict = assess_direct_connect_mods({
+        "mod_chunks": 1, "mods_complete": True, "mods_truncated": False,
+        "mods": [{"workshop_id": 0, "name": "@A"}, {"workshop_id": 1151700, "name": "Livonia"},
+                 {"workshop_id": 1559212036, "name": "CF"}, {"workshop_id": 1559212036, "name": "CF2"},
+                 {"workshop_id": 0, "name": "@B"}],
+    })
+    assert verdict.status == VERDICT_UNIDENTIFIED and verdict.unidentified_names == ("@A", "@B")
+    assert verdict.mods == ((1559212036, "CF"),) and verdict.filtered_ids == (1151700,)
+
+
+def test_policy_all_mods_id_zero_leaves_no_mods():
+    verdict = assess_direct_connect_mods({
+        "mod_chunks": 1, "mods_complete": True, "mods_truncated": False,
+        "mods": [{"workshop_id": 0, "name": "@CF"}, {"workshop_id": 0, "name": "@VPPAdminTools"}],
+    })
+    assert verdict.status == VERDICT_UNIDENTIFIED and verdict.mods == ()
 
 
 def test_policy_filters_dlc_and_junk_ids_and_dedupes():

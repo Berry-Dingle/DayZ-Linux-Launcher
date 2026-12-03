@@ -1395,6 +1395,10 @@ def _set_perspective_class(label: Gtk.Label, css_class: str, perf_metrics=None) 
     label._dzll_perspective_class = css_class
 
 
+# Marks a DB ``mods_unresolved`` name in the required-mods popover.
+UNRESOLVED_MOD_SUFFIX = "(no Workshop ID)"
+
+
 def _required_mod_names_from_json(mods_json: str) -> list[str]:
     if not mods_json:
         return []
@@ -1733,12 +1737,19 @@ def _bind_required_mods_popover_target(
         perf_metrics.count("name_mod_prepare_calls")
         perf_metrics.count("name_popover_owner_checks")
     names = _required_mod_names_from_json(getattr(obj, "mods_json", "") or "") if isinstance(obj, ServerObject) else []
+    unresolved = tuple(getattr(obj, "mods_unresolved", None) or ()) if isinstance(obj, ServerObject) else ()
+    names.extend(f"{name} {UNRESOLVED_MOD_SUFFIX}" for name in unresolved)
     previous_names = tuple(getattr(widget, "_dzll_required_mod_names", None) or [])
     widget._dzll_required_mod_names = names
     has_mods = bool(names)
     _set_required_mods_pointer_cursor(widget, has_mods)
+    tooltip = None
+    if has_mods:
+        tooltip = "View required mods"
+        if unresolved:
+            tooltip += f" ({len(unresolved)} without a Workshop ID)"
     try:
-        _set_lazy_tooltip(widget, "View required mods" if has_mods else None)
+        _set_lazy_tooltip(widget, tooltip)
         if perf_metrics is not None:
             perf_metrics.count("name_tooltip_writes")
     except Exception:

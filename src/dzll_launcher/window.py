@@ -189,6 +189,7 @@ from .bound_row_tracker import BoundRowTracker
 from .startup_ui import build_startup_overlay
 
 from .workshop_mods import (
+    parse_unresolved_mod_names,
     parse_mods_from_db,
     compute_missing_mods,
     parse_additional_mod_ids,
@@ -6209,6 +6210,7 @@ class DZLLWindow(Gtk.ApplicationWindow):
             password=password, third_person=third_person, official=official,
             name=name, country=country, ip=ip, gport=gport, qport=qport,
             mod_count=cnt, mods_preview=preview, mods_json=mods_json,
+            mods_unresolved=parse_unresolved_mod_names(dbrow.get("mods_unresolved")) or None,
             time=time_str, timewarp=timewarp, night_timewarp=night_timewarp,
             played=played_disp, map_name=map_name, players=players,
             max_players=maxp, ping=ping_db, bm_rank=bm_rank,
@@ -6859,6 +6861,7 @@ class DZLLWindow(Gtk.ApplicationWindow):
                 mod_count=cnt,
                 mods_preview=preview,
                 mods_json=mods_json,
+                mods_unresolved=parse_unresolved_mod_names(dbrow.get("mods_unresolved")) or None,
                 time=time_str,
                 timewarp=timewarp,
                 night_timewarp=night_timewarp,
@@ -9561,7 +9564,8 @@ class DZLLWindow(Gtk.ApplicationWindow):
 
     def _join_row_for_obj(self, obj) -> None:
         """Row and Companion Join. A custom server's identity and mods are
-        checked again first; every other row joins as before."""
+        checked again first; every other row joins as before. Mods without a
+        Workshop ID (DB ``mods_unresolved``) are left out without asking."""
         ui = getattr(self, "direct_connect_ui", None)
         record = self._custom_record_for_obj(obj) if ui is not None else None
         if record is None:

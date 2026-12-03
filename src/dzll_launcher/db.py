@@ -141,6 +141,7 @@ def read_servers_from_db() -> list:
         columns = {row[1] for row in cur.fetchall()}
         official_column = "official" if "official" in columns else "NULL AS official"
         night_column = "nightTimeWarp" if "nightTimeWarp" in columns else "NULL AS nightTimeWarp"
+        unresolved_column = "mods_unresolved" if "mods_unresolved" in columns else "NULL AS mods_unresolved"
         cur.execute(f"""
             SELECT
                 ip, gport, qport,
@@ -150,7 +151,8 @@ def read_servers_from_db() -> list:
                 third_person,
                 timeWarp, {night_column}, time,
                 country, ping, bm_rank,
-                {official_column}
+                {official_column},
+                {unresolved_column}
             FROM servers
             ORDER BY players DESC, ping ASC
         """)

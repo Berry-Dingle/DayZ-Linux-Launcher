@@ -32,14 +32,40 @@ def _server_key(ip: str, gport: int) -> str:
     return f"{ip}:{int(gport)}"
 
 
+def _name_list(names, limit: int = 6) -> str:
+    shown = ", ".join(n or "(no name)" for n in list(names)[:limit])
+    more = len(names) - limit
+    if more > 0:
+        shown += f" and {more} more"
+    return shown
+
+
+def unresolved_mods_message(names) -> str:
+    """Note for mods without a Workshop ID (a listed server's DB
+    ``mods_unresolved``, or ID 0 mods found by a Direct Connect check).
+    They are left out of the join; most servers do not need them."""
+    names = tuple(names or ())
+    count = len(names)
+    noun = "1 mod" if count == 1 else f"{count} mods"
+    return (
+        f"DZLL will leave out {noun} without a Workshop ID: {_name_list(names)}. "
+        "Most servers don't need them."
+    )
+
+
+def joinable_with_warning(probe: dc.ServerProbe) -> bool:
+    """A check that found mods without a Workshop ID: joinable with the
+    remaining mods (the confirm card names the ones left out)."""
+    verdict = probe.verdict
+    return (probe.status == dc.PROBE_MODS_BLOCKED and verdict is not None
+            and verdict.status == VERDICT_UNIDENTIFIED)
+
+
 def mods_blocked_message(probe: dc.ServerProbe) -> str:
     verdict = probe.verdict
     status = verdict.status if verdict is not None else ""
     if status == VERDICT_UNIDENTIFIED:
-        names = ", ".join(n or "(no name)" for n in verdict.unidentified_names[:6])
-        more = len(verdict.unidentified_names) - 6
-        if more > 0:
-            names += f" and {more} more"
+        names = _name_list(verdict.unidentified_names)
         return (
             "This server uses mods that are not on the Steam Workshop, so DZLL "
             f"cannot download them: {names}."
@@ -397,11 +423,15 @@ class DirectConnectUI:
         injected = getattr(self._win, "_custom_server_injected_keys", frozenset())
         if existing is not None and key not in injected:
             self._existing_obj = existing
+            detail = "This server is already listed, so DZLL uses its normal entry."
+            unresolved = getattr(existing, "mods_unresolved", None)
+            if unresolved:
+                detail += "\n\n" + unresolved_mods_message(unresolved)
             self._show(
                 "in_list", "Already In The Server List",
                 str(getattr(existing, "name", "") or key),
                 [("JOIN", self._on_join_existing, True), ("CANCEL", self.close, False)],
-                detail="This server is already listed, so DZLL uses its normal entry.",
+                detail=detail,
                 fav=not bool(getattr(existing, "fav", False)),
             )
             return
@@ -462,7 +492,7 @@ class DirectConnectUI:
     def _on_probe_result(self, probe: dc.ServerProbe) -> None:
         self._probe = probe
         if self._rejoin_obj is not None:
-            if probe.ok:
+            if probe.ok or joinable_with_warning(probe):
                 obj = self._rejoin_target()
                 add_fav = bool(getattr(obj, "fav", False))
                 source = self._qport_source
@@ -508,6 +538,8 @@ class DirectConnectUI:
                              f"{probe.name or address} {reason} after "
                              f"{dc.A2S_RULES_ATTEMPTS} tries. Try again in a moment.",
                              lambda: self._probe_server(probe.qport, self._qport_source))
+        elif joinable_with_warning(probe):
+            self._show_confirm(probe)
         elif probe.status == dc.PROBE_MODS_BLOCKED:
             self._show("error", "Cannot Join This Server", mods_blocked_message(probe),
                        [("CLOSE", self.close, True)], detail=probe.name or address)
@@ -524,14 +556,16 @@ class DirectConnectUI:
         if probe.password:
             parts.append("password protected")
         detail = "  ·  ".join(parts)
+        buttons = [("JOIN", self._on_join_confirmed, True), ("CANCEL", self.close, False)]
+        if joinable_with_warning(probe):
+            detail += "\n\n" + unresolved_mods_message(probe.verdict.unidentified_names)
         store = getattr(self._win, "custom_servers", None)
         if store is not None and not store.writable:
             detail += ("\n\nThe saved server list could not be read, so this server "
                        "will not be saved.")
         self._show(
             "confirm", "Is This The Right Server?", probe.name or _server_key(probe.ip, probe.gport),
-            [("JOIN", self._on_join_confirmed, True), ("CANCEL", self.close, False)],
-            detail=detail, fav=True,
+            buttons, detail=detail, fav=True,
         )
 
     # ----------------------------
@@ -552,6 +586,6 @@ class DirectConnectUI:
         add_fav = bool(self.fav_check.get_active())
         source = self._qport_source
         self.close()
-        if probe is None or not probe.ok:
+        if probe is None or not (probe.ok or joinable_with_warning(probe)):
             return
         self._win._direct_connect_join(probe, source, add_fav)

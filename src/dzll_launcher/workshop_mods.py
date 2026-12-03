@@ -16,6 +16,53 @@ logger = logging.getLogger(__name__)
 
 DAYZ_APPID = 221100
 
+# Names shown for one row are capped so a bad DB value cannot flood the UI.
+UNRESOLVED_MOD_NAMES_MAX = 20
+UNRESOLVED_MOD_NAME_MAX_CHARS = 80
+UNREADABLE_UNRESOLVED_MOD = "an unnamed mod"
+
+
+def parse_unresolved_mod_names(raw) -> Tuple[str, ...]:
+    """
+    Parse the DB 'mods_unresolved' column: a JSON array of mod names the
+    server sends without a Workshop ID that Forge could not prove, or NULL.
+
+    Returns the names in order, de-duplicated. A value that is present but
+    not a readable list still returns one placeholder name, so the server is
+    never treated as fully identified by mistake.
+    """
+    if raw is None:
+        return ()
+    if not isinstance(raw, str):
+        return (UNREADABLE_UNRESOLVED_MOD,)
+    text = raw.strip()
+    if not text:
+        return ()
+    try:
+        arr = json.loads(text)
+    except Exception:
+        return (UNREADABLE_UNRESOLVED_MOD,)
+    if not isinstance(arr, list):
+        return (UNREADABLE_UNRESOLVED_MOD,)
+    out: List[str] = []
+    seen = set()
+    for item in arr:
+        name = item.strip() if isinstance(item, str) else ""
+        name = "".join(ch for ch in name if ch.isprintable())
+        if len(name) > UNRESOLVED_MOD_NAME_MAX_CHARS:
+            name = name[:UNRESOLVED_MOD_NAME_MAX_CHARS - 1] + "\u2026"
+        if not name:
+            name = UNREADABLE_UNRESOLVED_MOD
+        key = name.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(name)
+        if len(out) >= UNRESOLVED_MOD_NAMES_MAX:
+            break
+    return tuple(out)
+
+
 def parse_mods_from_db(mods_json: str) -> List[Tuple[int, str]]:
     """
     Parse DB 'mods' column (TEXT JSON):

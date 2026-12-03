@@ -211,7 +211,9 @@ class DirectConnectModVerdict:
     """Whether a decoded mod list is safe to join with.
 
     ``mods`` holds ``(workshop_id, name)`` pairs after the Forge filter and
-    de-duplication, in server order. It is empty unless ``ok``.
+    de-duplication, in server order. It is empty unless ``ok`` or
+    ``unidentified_mods``; for the latter it holds the mods that do have a
+    Workshop ID, which a JOIN ANYWAY uses.
     """
 
     status: str
@@ -233,10 +235,12 @@ class DirectConnectModVerdict:
 def assess_direct_connect_mods(decoded: Mapping[str, Any] | None) -> DirectConnectModVerdict:
     """Apply the Direct Connect join policy to a decoded rules result.
 
-    Blocks when there is no mod payload, a chunk is missing, the list is cut
-    off, or any mod has Workshop ID 0. The overflow flag never blocks.
-    Otherwise the Forge filter drops DLC app IDs and junk IDs, and duplicate
-    IDs keep their first occurrence.
+    Blocks when there is no mod payload, a chunk is missing or the list is
+    cut off. The overflow flag never blocks. Any mod with Workshop ID 0 gives
+    ``unidentified_mods``: not ``ok``, but the remaining mods are kept so the
+    player can choose to join without the unidentified ones (no guessing).
+    The Forge filter drops DLC app IDs and junk IDs, and duplicate IDs keep
+    their first occurrence.
     """
     if not isinstance(decoded, Mapping):
         return DirectConnectModVerdict(VERDICT_DECODE_FAILED, detail="no decoded rules")
@@ -257,18 +261,13 @@ def assess_direct_connect_mods(decoded: Mapping[str, Any] | None) -> DirectConne
             overflow_flag=overflow,
         )
     unidentified = tuple(str(m.get("name") or "") for m in mods if int(m.get("workshop_id") or 0) == 0)
-    if unidentified:
-        return DirectConnectModVerdict(
-            VERDICT_UNIDENTIFIED,
-            unidentified_names=unidentified,
-            detail=f"{len(unidentified)} mod(s) have no Workshop ID",
-            overflow_flag=overflow,
-        )
     kept: list[tuple[int, str]] = []
     filtered: list[int] = []
     seen: set[int] = set()
     for mod in mods:
         mid = int(mod.get("workshop_id") or 0)
+        if mid == 0:
+            continue
         if not workshop_id(mid):
             filtered.append(mid)
             continue
@@ -276,6 +275,15 @@ def assess_direct_connect_mods(decoded: Mapping[str, Any] | None) -> DirectConne
             continue
         seen.add(mid)
         kept.append((mid, str(mod.get("name") or "")))
+    if unidentified:
+        return DirectConnectModVerdict(
+            VERDICT_UNIDENTIFIED,
+            mods=tuple(kept),
+            unidentified_names=unidentified,
+            detail=f"{len(unidentified)} mod(s) have no Workshop ID",
+            overflow_flag=overflow,
+            filtered_ids=tuple(filtered),
+        )
     return DirectConnectModVerdict(
         VERDICT_OK, mods=tuple(kept), overflow_flag=overflow, filtered_ids=tuple(filtered),
     )
