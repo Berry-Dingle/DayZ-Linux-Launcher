@@ -15,13 +15,19 @@ already ignores datagrams from any address other than the queried one.
 from __future__ import annotations
 
 import json
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from typing import Callable
 
-from .dayz_rules import DirectConnectModVerdict, VERDICT_DECODE_FAILED, assess_direct_connect_rules
+from .dayz_rules import (
+    VERDICT_DECODE_FAILED,
+    VERDICT_INCOMPLETE,
+    DirectConnectModVerdict,
+    assess_direct_connect_rules,
+)
 from .db import DB_USER_AGENT
 from .server_endpoint import ServerEndpointValidationError, normalize_server_endpoint
 
@@ -30,6 +36,12 @@ STEAM_SERVERS_AT_ADDRESS_URL = "https://api.steampowered.com/ISteamApps/GetServe
 STEAM_LOOKUP_TIMEOUT_SECS = 8.0
 A2S_INFO_TIMEOUT_SECS = 3.0
 A2S_RULES_TIMEOUT_SECS = 4.0
+# A missing mod chunk is a one-off glitch (UC: 2 in ~417,000 polls; the next
+# poll was complete), so the mod list is asked for up to this many times.
+A2S_RULES_ATTEMPTS = 3
+A2S_RULES_RETRY_DELAY_SECS = 0.5
+# Verdicts worth asking again for; the others describe the server's list.
+_RETRYABLE_VERDICTS = frozenset({VERDICT_DECODE_FAILED, VERDICT_INCOMPLETE})
 _MAX_STEAM_RESPONSE_BYTES = 256 * 1024
 
 
@@ -126,7 +138,7 @@ def lookup_query_port(ip: str, gport: int, *, timeout: float = STEAM_LOOKUP_TIME
 PROBE_OK = "ok"
 PROBE_NO_ANSWER = "no_answer"          # A2S_INFO timed out or failed
 PROBE_WRONG_SERVER = "wrong_server"    # reported game port differs
-PROBE_MODS_UNAVAILABLE = "mods_unavailable"   # A2S_RULES failed
+PROBE_MODS_UNAVAILABLE = "mods_unavailable"   # A2S_RULES failed, unreadable or incomplete every time
 PROBE_MODS_BLOCKED = "mods_blocked"    # policy refused the mod list
 
 
@@ -158,8 +170,15 @@ def _a2s():
 def probe_server(ip: str, gport: int, qport: int, *,
                  info_timeout: float = A2S_INFO_TIMEOUT_SECS,
                  rules_timeout: float = A2S_RULES_TIMEOUT_SECS,
-                 a2s_module=None) -> ServerProbe:
-    """A2S_INFO identity check, then A2S_RULES mod list."""
+                 rules_attempts: int = A2S_RULES_ATTEMPTS,
+                 retry_delay: float = A2S_RULES_RETRY_DELAY_SECS,
+                 a2s_module=None, sleep: Callable[[float], None] = time.sleep) -> ServerProbe:
+    """A2S_INFO identity check, then A2S_RULES mod list.
+
+    The mod list is asked for up to ``rules_attempts`` times while the query
+    fails, cannot be decoded or arrives with a chunk missing. A cut-off list,
+    unidentified mods or no mod payload are not retried.
+    """
     a2s = a2s_module or _a2s()
     base = dict(ip=ip, gport=gport, qport=qport)
     try:
@@ -182,13 +201,23 @@ def probe_server(ip: str, gport: int, qport: int, *,
             detail=f"the server on that query port uses game port {reported}",
             **base, **fields,
         )
-    try:
-        rules = a2s.rules((ip, int(qport)), timeout=float(rules_timeout), encoding=None)
-    except Exception as exc:
-        return ServerProbe(PROBE_MODS_UNAVAILABLE, detail=str(exc) or type(exc).__name__,
-                           **base, **fields)
-    verdict = assess_direct_connect_rules(rules)
-    if not verdict.ok:
-        status = PROBE_MODS_UNAVAILABLE if verdict.status == VERDICT_DECODE_FAILED else PROBE_MODS_BLOCKED
-        return ServerProbe(status, verdict=verdict, detail=verdict.detail, **base, **fields)
-    return ServerProbe(PROBE_OK, verdict=verdict, **base, **fields)
+    attempts = max(1, int(rules_attempts))
+    failure: ServerProbe | None = None
+    for attempt in range(attempts):
+        if attempt:
+            sleep(float(retry_delay))
+        try:
+            rules = a2s.rules((ip, int(qport)), timeout=float(rules_timeout), encoding=None)
+        except Exception as exc:
+            failure = ServerProbe(PROBE_MODS_UNAVAILABLE, detail=str(exc) or type(exc).__name__,
+                                  **base, **fields)
+            continue
+        verdict = assess_direct_connect_rules(rules)
+        if verdict.ok:
+            return ServerProbe(PROBE_OK, verdict=verdict, **base, **fields)
+        if verdict.status not in _RETRYABLE_VERDICTS:
+            return ServerProbe(PROBE_MODS_BLOCKED, verdict=verdict, detail=verdict.detail,
+                               **base, **fields)
+        failure = ServerProbe(PROBE_MODS_UNAVAILABLE, verdict=verdict, detail=verdict.detail,
+                              **base, **fields)
+    return failure

@@ -405,9 +405,13 @@ class DirectConnectUI:
                 self._show_error("Server Mismatch", f"Steam's entry is out of date: {probe.detail}.",
                                  self._on_lookup)
         elif probe.status == dc.PROBE_MODS_UNAVAILABLE:
+            if probe.verdict is not None and probe.verdict.status == VERDICT_INCOMPLETE:
+                reason = "sent an incomplete mod list"
+            else:
+                reason = "did not send a readable mod list"
             self._show_error("Mod List Unavailable",
-                             f"{probe.name or address} did not send a readable mod list. "
-                             "Try again in a moment.",
+                             f"{probe.name or address} {reason} after "
+                             f"{dc.A2S_RULES_ATTEMPTS} tries. Try again in a moment.",
                              lambda: self._probe_server(probe.qport, self._qport_source))
         elif probe.status == dc.PROBE_MODS_BLOCKED:
             self._show("error", "Cannot Join This Server", mods_blocked_message(probe),

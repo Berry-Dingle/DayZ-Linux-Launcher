@@ -560,3 +560,88 @@ def test_sidebar_button_matches_reset_and_opens_card(isolated_window_state):
         assert not win.direct_connect_ui.revealer.get_visible()
     finally:
         _close_window(app, win)
+
+
+# --- mod-list retries (first connect: up to 3 tries) ---------------------------
+
+
+class SequenceA2S(FakeA2S):
+    """A2S_RULES answers in order: a dict is a reply, an exception is raised."""
+
+    def __init__(self, answers):
+        super().__init__(info=info())
+        self._answers = list(answers)
+
+    def rules(self, address, timeout, encoding):
+        self.calls.append(("rules", address, encoding))
+        answer = self._answers.pop(0)
+        if isinstance(answer, BaseException):
+            raise answer
+        return answer
+
+
+def incomplete_rules():
+    return {k: v for k, v in rule_pairs(reply("dlc")) if not (len(k) == 2 and k[0] == 3)}
+
+
+def cut_off_rules():
+    return dict(chunk_rules(escape(mod_blob([(1559212036, "CF"), (1564026768, "COT")], cut=-2)), 127))
+
+
+def probe_with(answers):
+    fake, sleeps = SequenceA2S(answers), []
+    probe = dc.probe_server(IP, 2302, 27016, a2s_module=fake, sleep=sleeps.append)
+    return probe, sum(1 for c in fake.calls if c[0] == "rules"), sleeps
+
+
+def test_missing_chunk_then_complete_list_joins():
+    probe, calls, sleeps = probe_with([incomplete_rules(), incomplete_rules(), real_rules()])
+    assert probe.ok and len(probe.verdict.mods) == FIXTURES["dlc"]["mods"]
+    assert calls == 3 and sleeps == [dc.A2S_RULES_RETRY_DELAY_SECS] * 2
+
+
+def test_timeout_then_complete_list_joins():
+    probe, calls, _sleeps = probe_with([TimeoutError("timed out"), real_rules()])
+    assert probe.ok and calls == 2
+
+
+def test_three_incomplete_lists_give_up_with_retryable_status():
+    probe, calls, sleeps = probe_with([incomplete_rules()] * 3)
+    assert probe.status == dc.PROBE_MODS_UNAVAILABLE and calls == 3 and len(sleeps) == 2
+    assert probe.verdict.status == "incomplete"
+
+
+def test_first_complete_answer_needs_no_retry():
+    probe, calls, sleeps = probe_with([real_rules()])
+    assert probe.ok and calls == 1 and sleeps == []
+
+
+@pytest.mark.parametrize("answer, verdict", [
+    (cut_off_rules, "truncated"),
+    (lambda: dict(rule_pairs(drop_chunk_reply("none", 1))), "no_mod_payload"),
+])
+def test_server_list_problems_are_not_retried(answer, verdict):
+    probe, calls, sleeps = probe_with([answer(), real_rules()])
+    assert probe.status == dc.PROBE_MODS_BLOCKED and probe.verdict.status == verdict
+    assert calls == 1 and sleeps == []
+
+
+def drop_chunk_reply(kind, index):
+    from test_dayz_rules import drop_mod_chunk
+    return drop_mod_chunk(reply(kind), index)
+
+
+def test_card_incomplete_after_three_tries_offers_try_again(card, monkeypatch):
+    ui, _host, joins = card
+    monkeypatch.setattr(dc, "lookup_query_port", lambda ip, gport: dc.QueryPortLookup(dc.LOOKUP_FOUND, 27016))
+    incomplete = dc.ServerProbe(
+        dc.PROBE_MODS_UNAVAILABLE, ip=IP, gport=2302, qport=27016, name="Glitchy",
+        verdict=DirectConnectModVerdict("incomplete"))
+    answers = [incomplete, ok_probe()]
+    monkeypatch.setattr(dc, "probe_server", lambda ip, gport, qport: answers.pop(0))
+    ui.address_entry.set_text(f"{IP}:2302")
+    click(ui, "LOOK UP")
+    assert ui.state == "error" and labels(ui) == ["TRY AGAIN", "CLOSE"]
+    assert "incomplete mod list after 3 tries" in ui.sub_lbl.get_text()
+    click(ui, "TRY AGAIN")
+    assert ui.state == "confirm"
