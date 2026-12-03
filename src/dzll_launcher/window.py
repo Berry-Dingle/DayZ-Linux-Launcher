@@ -1130,7 +1130,7 @@ class DZLLWindow(Gtk.ApplicationWindow):
             self._toggle_favorite_for_obj,
             self._monitor_server_companion_for_obj,
             self._background_prepare_for_obj,
-            self._join_server_for_obj,
+            self._join_row_for_obj,
             self._on_column_view_sort_header_clicked,
             self._is_server_companion_monitoring_obj,
             self._background_prepare_download_available,
@@ -4428,7 +4428,7 @@ class DZLLWindow(Gtk.ApplicationWindow):
                 self._server_companion_obj = current
         except Exception:
             pass
-        self._join_server_for_obj(obj)
+        self._join_row_for_obj(obj)
 
     def _server_companion_should_poll(self) -> bool:
         if not bool(self.settings.get("show_server_companion", False)):
@@ -9545,6 +9545,29 @@ class DZLLWindow(Gtk.ApplicationWindow):
         ui = getattr(self, "direct_connect_ui", None)
         if ui is not None:
             ui.open()
+
+    def _custom_record_for_obj(self, obj) -> CustomServer | None:
+        """The saved record behind a custom row, or None for any other row."""
+        if not bool(getattr(obj, "custom", False)):
+            return None
+        try:
+            key = fav_key(obj.ip, int(obj.gport))
+        except (AttributeError, TypeError, ValueError):
+            return None
+        if key not in getattr(self, "_custom_server_injected_keys", frozenset()):
+            return None
+        store = getattr(self, "custom_servers", None)
+        return store.get(key) if store is not None else None
+
+    def _join_row_for_obj(self, obj) -> None:
+        """Row and Companion Join. A custom server's identity and mods are
+        checked again first; every other row joins as before."""
+        ui = getattr(self, "direct_connect_ui", None)
+        record = self._custom_record_for_obj(obj) if ui is not None else None
+        if record is None:
+            self._join_server_for_obj(obj)
+            return
+        ui.rejoin(record, obj)
 
     def _build_custom_server_object(self, record: CustomServer):
         """One browser row for ``record``, built by the normal row builder."""

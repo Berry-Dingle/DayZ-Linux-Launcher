@@ -3,6 +3,10 @@
 
 Flow: address -> already in the list? -> query port (saved record, Steam, or
 typed by the user) -> A2S identity and mod check -> confirm -> normal Join.
+
+Rejoin (a custom row's Join): the same checks without asking for
+confirmation. If the mod list is still incomplete after the retries, the
+saved list (complete when it was saved) is used.
 The server is saved (and favourited when ticked) only after DayZ is
 detected; see ``DZLLWindow._commit_direct_connect_join``.
 """
@@ -71,6 +75,8 @@ class DirectConnectUI:
         self._qport_source = ""
         self._probe: dc.ServerProbe | None = None
         self._existing_obj = None
+        # The custom row being rejoined; None for a Direct Connect from the button.
+        self._rejoin_obj = None
         self._uniform_button_width = 0
 
     # ----------------------------
@@ -221,6 +227,7 @@ class DirectConnectUI:
         self._generation += 1
         self._probe = None
         self._existing_obj = None
+        self._rejoin_obj = None
         if self.address_entry is not None:
             self.address_entry.set_text("")
         if self.qport_entry is not None:
@@ -231,6 +238,30 @@ class DirectConnectUI:
         self._set_visible(True)
         if self.address_entry is not None:
             self.address_entry.grab_focus()
+
+    def rejoin(self, record, obj) -> None:
+        """Check a saved custom server again, then join it (no confirmation)."""
+        self._generation += 1
+        self._probe = None
+        self._existing_obj = None
+        self._rejoin_obj = obj
+        self._ip, self._gport = record.ip, int(record.gport)
+        if self.address_entry is not None:
+            self.address_entry.set_text(record.key)
+        if self.qport_entry is not None:
+            self.qport_entry.set_text("")
+        if self.fav_check is not None:
+            self.fav_check.set_active(bool(getattr(obj, "fav", False)))
+        self._set_visible(True)
+        self._probe_server(record.qport, record.qport_source, fallback_to_steam=True)
+
+    def _rejoin_target(self):
+        """The current row for the server being rejoined (rows can be rebuilt)."""
+        key = _server_key(self._ip, self._gport)
+        current = getattr(self._win, "_obj_by_key", {}).get(key)
+        if current is not None and key in getattr(self._win, "_custom_server_injected_keys", frozenset()):
+            return current
+        return self._rejoin_obj
 
     def close(self, *_args) -> None:
         self._generation += 1
@@ -263,7 +294,8 @@ class DirectConnectUI:
         )
 
     def _show_checking(self, subtitle: str) -> None:
-        self._show("checking", "Direct Connect", subtitle, [("CANCEL", self.close, False)])
+        title = "Checking Server" if self._rejoin_obj is not None else "Direct Connect"
+        self._show("checking", title, subtitle, [("CANCEL", self.close, False)])
 
     def _show_need_qport(self, message: str, error: str = "") -> None:
         self._show(
@@ -383,6 +415,23 @@ class DirectConnectUI:
 
     def _on_probe_result(self, probe: dc.ServerProbe) -> None:
         self._probe = probe
+        if self._rejoin_obj is not None:
+            if probe.ok:
+                obj = self._rejoin_target()
+                add_fav = bool(getattr(obj, "fav", False))
+                source = self._qport_source
+                self.close()
+                self._win._direct_connect_join(probe, source, add_fav)
+                return
+            if probe.status == dc.PROBE_MODS_UNAVAILABLE:
+                # A missing chunk is a one-off glitch; the saved list was
+                # complete when it was saved, so join with it.
+                obj = self._rejoin_target()
+                logger.info("Direct Connect rejoin: mod list unavailable (%s); using the saved list",
+                            probe.detail or "no detail")
+                self.close()
+                self._win._join_server_for_obj(obj)
+                return
         address = _server_key(probe.ip, probe.gport)
         manual = self._qport_source == "manual"
         if probe.status == dc.PROBE_NO_ANSWER:

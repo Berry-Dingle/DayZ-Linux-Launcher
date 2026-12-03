@@ -645,3 +645,134 @@ def test_card_incomplete_after_three_tries_offers_try_again(card, monkeypatch):
     assert "incomplete mod list after 3 tries" in ui.sub_lbl.get_text()
     click(ui, "TRY AGAIN")
     assert ui.state == "confirm"
+
+
+# --- stage 5: rejoin from a custom row ----------------------------------------
+
+
+def saved_record(qport=27016, source="steam"):
+    return CustomServer.create(ip=IP, gport=2302, qport=qport, qport_source=source, name="Saved",
+                               mods=[(1559212036, "CF")], added_at=1, last_verified_at=2)
+
+
+def custom_row(record, fav=True):
+    obj = window.ServerObject(ip=record.ip, gport=record.gport, qport=record.qport,
+                              name=record.name, fav=fav)
+    obj.custom = True
+    return obj
+
+
+def rejoin_card(card, record, obj):
+    ui, host, joins = card
+    ui.close()
+    host.custom_servers.upsert(record)
+    host._obj_by_key[record.key] = obj
+    host._custom_server_injected_keys = frozenset({record.key})
+    return ui, host, joins
+
+
+def test_rejoin_checks_saved_port_then_joins_without_confirmation(card, monkeypatch):
+    record = saved_record()
+    obj = custom_row(record)
+    ui, _host, joins = rejoin_card(card, record, obj)
+    monkeypatch.setattr(dc, "lookup_query_port", lambda *_: pytest.fail("Steam should not be asked"))
+    probed = []
+    monkeypatch.setattr(dc, "probe_server", lambda ip, gport, qport: probed.append(qport) or ok_probe(
+        qport, mods=((1559212036, "CF"), (1564026768, "COT"))))
+    ui.rejoin(record, obj)
+    assert probed == [27016] and not ui.is_open()
+    probe, source, fav = joins[0]
+    assert source == "steam" and fav is True and len(probe.verdict.mods) == 2
+
+
+def test_rejoin_moved_query_port_asks_steam(card, monkeypatch):
+    record = saved_record(qport=2305)
+    obj = custom_row(record)
+    ui, _host, joins = rejoin_card(card, record, obj)
+    monkeypatch.setattr(dc, "lookup_query_port", lambda ip, gport: dc.QueryPortLookup(dc.LOOKUP_FOUND, 27016))
+    monkeypatch.setattr(dc, "probe_server", lambda ip, gport, qport: ok_probe(qport) if qport == 27016 else
+                        dc.ServerProbe(dc.PROBE_NO_ANSWER, ip=ip, gport=gport, qport=qport))
+    ui.rejoin(record, obj)
+    assert joins[0][0].qport == 27016 and joins[0][1] == "steam"
+
+
+def test_rejoin_incomplete_mod_list_joins_with_saved_list(card, monkeypatch):
+    record = saved_record()
+    obj = custom_row(record)
+    ui, _host, joins = rejoin_card(card, record, obj)
+    monkeypatch.setattr(dc, "probe_server", lambda ip, gport, qport: dc.ServerProbe(
+        dc.PROBE_MODS_UNAVAILABLE, ip=ip, gport=gport, qport=qport,
+        verdict=DirectConnectModVerdict("incomplete")))
+    ui.rejoin(record, obj)
+    assert joins == [("existing", obj)] and not ui.is_open()
+
+
+def test_rejoin_blocked_mods_do_not_join(card, monkeypatch):
+    record = saved_record()
+    obj = custom_row(record)
+    ui, _host, joins = rejoin_card(card, record, obj)
+    monkeypatch.setattr(dc, "probe_server", lambda ip, gport, qport: dc.ServerProbe(
+        dc.PROBE_MODS_BLOCKED, ip=ip, gport=gport, qport=qport, name="Saved",
+        verdict=DirectConnectModVerdict(VERDICT_UNIDENTIFIED, unidentified_names=("Repack",))))
+    ui.rejoin(record, obj)
+    assert ui.is_open() and ui.state == "error" and joins == []
+
+
+def test_rejoin_offline_offers_retry_that_stays_a_rejoin(card, monkeypatch):
+    record = saved_record()
+    obj = custom_row(record)
+    ui, _host, joins = rejoin_card(card, record, obj)
+    monkeypatch.setattr(dc, "lookup_query_port", lambda ip, gport: dc.QueryPortLookup(dc.LOOKUP_FOUND, 27016))
+    answers = [dc.ServerProbe(dc.PROBE_NO_ANSWER, ip=IP, gport=2302, qport=27016),
+               dc.ServerProbe(dc.PROBE_NO_ANSWER, ip=IP, gport=2302, qport=27016),
+               ok_probe()]
+    monkeypatch.setattr(dc, "probe_server", lambda ip, gport, qport: answers.pop(0))
+    ui.rejoin(record, obj)
+    assert ui.state == "error" and ui.title_lbl.get_text() == "Server Not Responding"
+    click(ui, "TRY AGAIN")
+    assert not ui.is_open() and joins[0][1] == "steam"
+
+
+def test_open_after_rejoin_is_a_fresh_direct_connect(card, monkeypatch):
+    record = saved_record()
+    obj = custom_row(record)
+    ui, _host, joins = rejoin_card(card, record, obj)
+    monkeypatch.setattr(dc, "probe_server", lambda ip, gport, qport: dc.ServerProbe(
+        dc.PROBE_MODS_BLOCKED, ip=ip, gport=gport, qport=qport, verdict=DirectConnectModVerdict(VERDICT_UNIDENTIFIED)))
+    ui.rejoin(record, obj)
+    ui.close()
+    ui.open()
+    assert ui.state == "input" and ui.title_lbl.get_text() == "Direct Connect"
+    monkeypatch.setattr(dc, "probe_server", lambda ip, gport, qport: ok_probe(qport))
+    ui.address_entry.set_text(f"{IP}:2302")
+    click(ui, "LOOK UP")
+    assert ui.state == "confirm" and joins == []
+
+
+def test_join_row_routes_only_custom_rows_to_the_recheck():
+    record = saved_record()
+    custom = custom_row(record)
+    db_obj = window.ServerObject(ip="198.51.100.7", gport=2302, qport=2303, name="DB")
+    calls = []
+    host = SimpleNamespace(
+        custom_servers=CustomServerStore(),
+        _custom_server_injected_keys=frozenset({record.key}),
+        direct_connect_ui=SimpleNamespace(rejoin=lambda rec, obj: calls.append(("rejoin", rec.key, obj))),
+        _join_server_for_obj=lambda obj: calls.append(("join", obj)),
+    )
+    host.custom_servers.upsert(record)
+    host._custom_record_for_obj = DZLLWindow._custom_record_for_obj.__get__(host)
+    DZLLWindow._join_row_for_obj(host, custom)
+    DZLLWindow._join_row_for_obj(host, db_obj)
+    stray = custom_row(saved_record())
+    stray.ip = "198.51.100.8"                                  # custom flag, no record
+    DZLLWindow._join_row_for_obj(host, stray)
+    assert calls == [("rejoin", record.key, custom), ("join", db_obj), ("join", stray)]
+
+
+def test_column_view_and_companion_join_use_the_router():
+    import inspect
+    source = inspect.getsource(DZLLWindow)
+    assert "self._background_prepare_for_obj,\n            self._join_row_for_obj," in source
+    companion = inspect.getsource(DZLLWindow.join_server_companion)
+    assert "self._join_row_for_obj(obj)" in companion and "_join_server_for_obj" not in companion
