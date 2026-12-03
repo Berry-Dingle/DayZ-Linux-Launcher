@@ -220,6 +220,14 @@ When you click **Join**:
 
 1. Reads server mod list
 2. Uses the Steam Client Workshop backend to check and download required mods
+   - If DZLL has to start Steam, it waits while Steam starts, updates itself
+     or waits for you to log in (up to 15 minutes).
+   - If Steam is busy with something else first (verifying DayZ, updating
+     another game or Proton), DZLL shows "Waiting for Steam…" with what Steam
+     is doing, and the mods download after it.
+   - DZLL stops waiting, and says why, if Steam doesn't start the mods within
+     10 minutes, makes no download progress for 15 minutes, or takes far
+     longer than the download size needs.
 3. Creates symlinks into DayZ Launcher watch folder
 4. Updates preset (`dayz.defaultpreset2`)
 5. Launches DayZ via Steam
@@ -252,6 +260,19 @@ Try:
 - leave settings blank (use autodetect)
 - make sure native Steam is running and logged in
 - rejoin server
+
+---
+
+### ❌ Mod download stopped with a message about Steam
+
+DZLL stops a mod download when Steam doesn't start it, stops making progress,
+or Steam doesn't finish starting. The message says which.
+
+Try:
+
+- open Steam's **Downloads** page and check nothing is paused
+- finish any Steam login or update window
+- press **Join** again
 
 ---
 
