@@ -113,6 +113,8 @@ class ProductionStartHarness:
         window_module.DZLLWindow._background_prepare_resolve_frozen
     )
     _background_prepare_for_obj = window_module.DZLLWindow._background_prepare_for_obj
+    _background_prepare_enqueue = window_module.DZLLWindow._background_prepare_enqueue
+    _custom_record_for_obj = window_module.DZLLWindow._custom_record_for_obj
     _background_prepare_apply_queue_snapshot = (
         window_module.DZLLWindow._background_prepare_apply_queue_snapshot
     )

@@ -87,7 +87,8 @@ from .custom_servers import (
     merge_custom_rows,
     save_custom_servers,
 )
-from .direct_connect_ui import DirectConnectUI
+from . import direct_connect as dc
+from .direct_connect_ui import DirectConnectUI, joinable_with_warning
 
 from .storage import (
     load_favorites,
@@ -715,6 +716,8 @@ class DZLLWindow(Gtk.ApplicationWindow):
         self._pending_join_attempt_id = 0
         # (attempt_id, CustomServer, add_favourite) saved once DayZ is detected.
         self._pending_direct_connect = None
+        # Saved custom servers being checked again before background prepare.
+        self._custom_prepare_rechecks: set[str] = set()
         self._join_attempts = JoinAttemptTracker()
         self._join_preparation_leases = {}
         self._join_popup_presentation = JoinPopupPresentationController(
@@ -10907,6 +10910,95 @@ class DZLLWindow(Gtk.ApplicationWindow):
         )
 
     def _background_prepare_for_obj(self, obj: ServerObject) -> None:
+        """Download a row's mods in the background. A saved custom server is
+        checked again first, so its current mod list is used."""
+        if not self._background_prepare_download_available(obj):
+            return
+        record = self._custom_record_for_obj(obj)
+        if record is not None:
+            self._recheck_custom_then_prepare(record, obj)
+            return
+        self._background_prepare_enqueue(obj)
+
+    def _recheck_custom_then_prepare(self, record: CustomServer, obj: ServerObject) -> None:
+        inflight = getattr(self, "_custom_prepare_rechecks", None)
+        if inflight is None:
+            inflight = self._custom_prepare_rechecks = set()
+        key = record.key
+        if key in inflight:
+            return
+        inflight.add(key)
+        self._show_browser_toast("Checking the server before downloading its mods…", timeout_ms=2500)
+
+        def finish(result):
+            inflight.discard(key)
+            if not bool(getattr(self, "_shutdown_cleanup_done", False)):
+                self._finish_custom_prepare_recheck(key, obj, result)
+            return False
+
+        def run():
+            try:
+                result = dc.recheck_saved_server(record.ip, record.gport, record.qport, record.qport_source)
+            except Exception:
+                logger.exception("Custom server re-check before background prepare failed")
+                result = None
+            GLib.idle_add(finish, result)
+
+        self._executor.submit(run)
+
+    def _finish_custom_prepare_recheck(self, key: str, obj: ServerObject, result) -> None:
+        """GTK: prepare with the freshly checked mods, the saved mods after a
+        one-off mod-list glitch, or not at all when the check failed."""
+        store = getattr(self, "custom_servers", None)
+        record = store.get(key) if store is not None else None
+        if record is None:
+            return  # forgotten while it was being checked
+        current = self._obj_by_key.get(key)
+        injected = key in getattr(self, "_custom_server_injected_keys", frozenset())
+        target = current if current is not None and injected else obj
+        probe, source = result if isinstance(result, tuple) else (None, record.qport_source)
+        name = str(getattr(target, "name", "") or record.name or key)
+        if probe is not None and (probe.ok or joinable_with_warning(probe)):
+            try:
+                updated = CustomServer.create(
+                    ip=record.ip, gport=record.gport, qport=probe.qport, qport_source=source,
+                    name=probe.name or record.name, map=probe.map or record.map,
+                    mods=probe.verdict.mods, added_at=record.added_at,
+                    last_verified_at=int(time.time()),
+                )
+            except ValueError as exc:
+                logger.warning("Custom server %s re-check rejected: %s", key, exc)
+                self._show_browser_toast(f"Could not check {name}. Mods were not downloaded.", timeout_ms=3500)
+                return
+            changed = (updated.qport, updated.qport_source, updated.name, updated.map, updated.mods) != (
+                record.qport, record.qport_source, record.name, record.map, record.mods)
+            if changed and store.writable:
+                store.upsert(updated)
+                try:
+                    save_custom_servers(store)
+                except (CustomServerStoreReadOnly, OSError) as exc:
+                    store.upsert(record)
+                    logger.warning("Custom server %s not updated: %s", key, exc)
+            if injected and current is not None:
+                self._apply_custom_record_to_row(current, updated)
+            self._background_prepare_enqueue(target)
+            return
+        if probe is not None and probe.status == dc.PROBE_MODS_UNAVAILABLE:
+            # A missing chunk is a one-off glitch; the saved list was complete.
+            logger.info("Background prepare re-check: mod list unavailable (%s); using the saved list",
+                        probe.detail or "no detail")
+            self._background_prepare_enqueue(target)
+            return
+        if probe is None or probe.status == dc.PROBE_NO_ANSWER:
+            reason = "it did not answer"
+        elif probe.status == dc.PROBE_WRONG_SERVER:
+            reason = "its address now belongs to a different server"
+        else:
+            reason = "its mod list could not be used"
+        self._show_browser_toast(f"Could not check {name}: {reason}. Mods were not downloaded.",
+                                 timeout_ms=3500)
+
+    def _background_prepare_enqueue(self, obj: ServerObject) -> None:
         if not self._background_prepare_download_available(obj):
             return
         try:

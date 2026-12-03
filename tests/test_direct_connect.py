@@ -973,3 +973,181 @@ def test_forget_then_direct_connect_starts_fresh(card, monkeypatch):
     ui.address_entry.set_text(f"{IP}:2302")
     click(ui, "LOOK UP")                                    # no record: Steam is asked
     assert ui.state == "confirm" and ui._qport_source == "steam"
+
+
+# --- background prepare re-checks a saved custom server --------------------------
+
+
+def test_recheck_saved_server_uses_the_saved_port_when_it_answers():
+    asked = []
+    probe, source = dc.recheck_saved_server(
+        IP, 2302, 27016, "manual", probe=lambda ip, g, q: ok_probe(q),
+        lookup=lambda ip, g: asked.append(1))
+    assert probe.ok and probe.qport == 27016 and source == "manual" and asked == []
+
+
+def test_recheck_saved_server_asks_steam_when_the_port_moved():
+    probes = []
+
+    def fake_probe(ip, g, q):
+        probes.append(q)
+        if q == 27016:
+            return dc.ServerProbe(dc.PROBE_NO_ANSWER, ip=ip, gport=g, qport=q)
+        return ok_probe(q)
+
+    probe, source = dc.recheck_saved_server(
+        IP, 2302, 27016, "manual", probe=fake_probe,
+        lookup=lambda ip, g: dc.QueryPortLookup(dc.LOOKUP_FOUND, 27020))
+    assert probes == [27016, 27020] and probe.ok and source == "steam"
+
+
+@pytest.mark.parametrize("lookup", [
+    dc.QueryPortLookup(dc.LOOKUP_FOUND, 27016),           # Steam has the same port
+    dc.QueryPortLookup(dc.LOOKUP_NOT_LISTED),
+    dc.QueryPortLookup(dc.LOOKUP_UNREACHABLE),
+])
+def test_recheck_saved_server_keeps_the_first_answer_otherwise(lookup):
+    wrong = dc.ServerProbe(dc.PROBE_WRONG_SERVER, ip=IP, gport=2302, qport=27016)
+    probe, source = dc.recheck_saved_server(IP, 2302, 27016, "steam",
+                                            probe=lambda ip, g, q: wrong, lookup=lambda ip, g: lookup)
+    assert probe is wrong and source == "steam"
+
+
+def prepare_host(monkeypatch, record=None, writable=True):
+    monkeypatch.setattr(window.GLib, "idle_add", lambda fn, *a: fn(*a))
+    store = CustomServerStore(writable=writable)
+    record = record or saved_record()
+    store.upsert(record)
+    row = custom_row(record)
+    host = SimpleNamespace(
+        custom_servers=store,
+        _custom_server_injected_keys=frozenset({record.key}),
+        _obj_by_key={record.key: row},
+        _executor=SyncExecutor(),
+        _shutdown_cleanup_done=False,
+        _custom_prepare_rechecks=set(),
+        toasts=[], enqueued=[], saved=[],
+        _is_likely_test_server_name=lambda name: False,
+    )
+    host._show_browser_toast = lambda text, timeout_ms=700, **_kw: host.toasts.append(text)
+    host._background_prepare_enqueue = lambda obj: host.enqueued.append(obj)
+    host._background_prepare_download_available = lambda obj=None: True
+    monkeypatch.setattr(window, "save_custom_servers", lambda s: host.saved.append(dict(s.records)))
+    for name in ("_background_prepare_for_obj", "_recheck_custom_then_prepare",
+                 "_finish_custom_prepare_recheck", "_custom_record_for_obj", "_apply_custom_record_to_row"):
+        setattr(host, name, getattr(DZLLWindow, name).__get__(host))
+    return host, record, row
+
+
+def test_prepare_on_a_database_row_is_unchanged(monkeypatch):
+    host, _record, _row = prepare_host(monkeypatch)
+    db_obj = window.ServerObject(ip="198.51.100.7", gport=2302, qport=2303, name="DB")
+    monkeypatch.setattr(dc, "recheck_saved_server", lambda *a: pytest.fail("no re-check for DB rows"))
+    host._background_prepare_for_obj(db_obj)
+    assert host.enqueued == [db_obj] and host.toasts == []
+
+
+def test_prepare_on_a_custom_row_uses_the_fresh_mod_list(monkeypatch):
+    host, record, row = prepare_host(monkeypatch)
+    fresh = ((1559212036, "CF"), (1828439124, "VPPAdminTools"))
+    monkeypatch.setattr(dc, "recheck_saved_server",
+                        lambda ip, g, q, src: (ok_probe(q, mods=fresh, name="Renamed"), src))
+    host._background_prepare_for_obj(row)
+    assert host.enqueued == [row]
+    assert parse_mods_from_db(row.mods_json) == list(fresh) and row.name == "Renamed"
+    assert host.custom_servers.get(record.key).mods == fresh and len(host.saved) == 1
+    assert host._custom_prepare_rechecks == set()
+
+
+def test_prepare_on_an_unchanged_custom_row_does_not_rewrite_the_file(monkeypatch):
+    same = CustomServer.create(ip=IP, gport=2302, qport=27016, qport_source="steam", name="Saved",
+                               map="chernarusplus", mods=[(1559212036, "CF")], added_at=1, last_verified_at=2)
+    host, record, row = prepare_host(monkeypatch, record=same)
+    monkeypatch.setattr(dc, "recheck_saved_server",
+                        lambda ip, g, q, src: (ok_probe(q, mods=record.mods, name=record.name), src))
+    host._background_prepare_for_obj(row)
+    assert host.enqueued == [row] and host.saved == []
+
+
+def test_prepare_leaves_out_id_zero_mods(monkeypatch):
+    host, record, row = prepare_host(monkeypatch)
+    verdict = DirectConnectModVerdict(VERDICT_UNIDENTIFIED, mods=((1828439124, "VPPAdminTools"),),
+                                      unidentified_names=("@Local",))
+    probe = dc.ServerProbe(dc.PROBE_MODS_BLOCKED, ip=IP, gport=2302, qport=27016, name="Saved", verdict=verdict)
+    monkeypatch.setattr(dc, "recheck_saved_server", lambda ip, g, q, src: (probe, src))
+    host._background_prepare_for_obj(row)
+    assert host.enqueued == [row] and parse_mods_from_db(row.mods_json) == [(1828439124, "VPPAdminTools")]
+
+
+def test_prepare_after_a_mod_list_glitch_uses_the_saved_list(monkeypatch):
+    host, record, row = prepare_host(monkeypatch)
+    before = row.mods_json
+    monkeypatch.setattr(dc, "recheck_saved_server", lambda ip, g, q, src: (
+        dc.ServerProbe(dc.PROBE_MODS_UNAVAILABLE, ip=ip, gport=g, qport=q, detail="chunk missing"), src))
+    host._background_prepare_for_obj(row)
+    assert host.enqueued == [row] and row.mods_json == before and host.saved == []
+
+
+@pytest.mark.parametrize("status, verdict, words", [
+    (dc.PROBE_NO_ANSWER, None, "did not answer"),
+    (dc.PROBE_WRONG_SERVER, None, "different server"),
+    (dc.PROBE_MODS_BLOCKED, DirectConnectModVerdict(VERDICT_TRUNCATED), "could not be used"),
+])
+def test_prepare_does_not_download_when_the_check_fails(monkeypatch, status, verdict, words):
+    host, record, row = prepare_host(monkeypatch)
+    monkeypatch.setattr(dc, "recheck_saved_server", lambda ip, g, q, src: (
+        dc.ServerProbe(status, ip=ip, gport=g, qport=q, verdict=verdict), src))
+    host._background_prepare_for_obj(row)
+    assert host.enqueued == [] and host.saved == []
+    assert words in host.toasts[-1] and "not downloaded" in host.toasts[-1]
+
+
+def test_prepare_survives_a_worker_crash(monkeypatch):
+    host, _record, row = prepare_host(monkeypatch)
+
+    def boom(*_a):
+        raise RuntimeError("socket exploded")
+
+    monkeypatch.setattr(dc, "recheck_saved_server", boom)
+    host._background_prepare_for_obj(row)
+    assert host.enqueued == [] and "did not answer" in host.toasts[-1]
+    assert host._custom_prepare_rechecks == set()
+
+
+def test_prepare_with_a_read_only_store_still_uses_fresh_mods(monkeypatch):
+    host, record, row = prepare_host(monkeypatch, writable=False)
+    fresh = ((1828439124, "VPPAdminTools"),)
+    monkeypatch.setattr(dc, "recheck_saved_server", lambda ip, g, q, src: (ok_probe(q, mods=fresh), src))
+    host._background_prepare_for_obj(row)
+    assert host.saved == [] and host.custom_servers.get(record.key).mods == record.mods
+    assert host.enqueued == [row] and parse_mods_from_db(row.mods_json) == list(fresh)
+
+
+def test_prepare_skips_a_server_forgotten_during_the_check(monkeypatch):
+    host, record, row = prepare_host(monkeypatch)
+
+    def forget_then_answer(ip, g, q, src):
+        host.custom_servers.remove(record.key)
+        return ok_probe(q), src
+
+    monkeypatch.setattr(dc, "recheck_saved_server", forget_then_answer)
+    host._background_prepare_for_obj(row)
+    assert host.enqueued == [] and host.saved == []
+
+
+def test_prepare_ignores_a_second_click_while_checking(monkeypatch):
+    host, record, row = prepare_host(monkeypatch)
+    host._executor = SimpleNamespace(submit=lambda fn: None)   # check never finishes
+    calls = []
+    monkeypatch.setattr(dc, "recheck_saved_server", lambda *a: calls.append(a))
+    host._background_prepare_for_obj(row)
+    host._background_prepare_for_obj(row)
+    assert host._custom_prepare_rechecks == {record.key} and len(host.toasts) == 1
+
+
+def test_prepare_after_shutdown_does_nothing(monkeypatch):
+    host, _record, row = prepare_host(monkeypatch)
+    host._shutdown_cleanup_done = True
+    monkeypatch.setattr(dc, "recheck_saved_server", lambda ip, g, q, src: (ok_probe(q), src))
+    host._background_prepare_for_obj(row)
+    assert host.enqueued == []

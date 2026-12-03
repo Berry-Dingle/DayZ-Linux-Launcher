@@ -221,3 +221,22 @@ def probe_server(ip: str, gport: int, qport: int, *,
         failure = ServerProbe(PROBE_MODS_UNAVAILABLE, verdict=verdict, detail=verdict.detail,
                               **base, **fields)
     return failure
+
+
+def recheck_saved_server(ip: str, gport: int, qport: int, qport_source: str, *,
+                         probe=None, lookup=None) -> tuple[ServerProbe, str]:
+    """Check a saved custom server again (no UI), as a rejoin does.
+
+    Probes the saved query port; when the server does not answer there or a
+    different server does, asks Steam for the port again and probes that.
+    Returns ``(probe, qport_source)`` for the probe that decides.
+    """
+    probe = probe or probe_server
+    lookup = lookup or lookup_query_port
+    first = probe(ip, gport, qport)
+    if first.status not in (PROBE_NO_ANSWER, PROBE_WRONG_SERVER):
+        return first, qport_source
+    found = lookup(ip, gport)
+    if found.status != LOOKUP_FOUND or found.qport is None or int(found.qport) == int(qport):
+        return first, qport_source
+    return probe(ip, gport, int(found.qport)), "steam"
