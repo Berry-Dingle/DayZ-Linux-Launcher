@@ -1896,6 +1896,40 @@ def get_app_css(
           min-height: 0;
         }}
 
+        /* Server Companion alert options (sound, volume, test) dim while
+           the alert toggle is off. The panel-wide label and scale rules
+           above force full colour, so these need the row scope. */
+        .server-companion-panel .companion-alert-option-row label:disabled,
+        .server-companion-panel .companion-alert-option-row label:disabled:backdrop {{
+          color: @dzll_text_disabled;
+        }}
+
+        .server-companion-panel .companion-alert-option-row button:disabled,
+        .server-companion-panel .companion-alert-option-row button:disabled:backdrop {{
+          background: transparent;
+          border-color: transparent;
+          box-shadow: none;
+          color: @dzll_text_disabled;
+        }}
+
+        .server-companion-panel .companion-alert-option-row scale:disabled highlight,
+        .server-companion-panel .companion-alert-option-row scale:disabled:backdrop highlight {{
+          background: @dzll_text_disabled;
+          background-color: @dzll_text_disabled;
+          opacity: 0.45;
+        }}
+
+        .server-companion-panel .companion-alert-option-row scale:disabled slider,
+        .server-companion-panel .companion-alert-option-row scale.horizontal:disabled slider {{
+          background: @dzll_text_disabled;
+          background-color: @dzll_text_disabled;
+        }}
+
+        .server-companion-panel .companion-alert-option-row scale:disabled trough {{
+          background: @dzll_control_disabled;
+          background-color: @dzll_control_disabled;
+        }}
+
         /* Standard on/off toggle (ui_row.mini_switch): sidebar, Settings
            and Server Companion. The panel selectors cover the undocked
            Server Companion window, which is outside .dzll-app-root. */

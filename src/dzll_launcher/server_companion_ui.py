@@ -515,11 +515,14 @@ class ServerCompanionPanel(Gtk.Box):
 
         self.sound_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         self.sound_row.set_hexpand(True)
+        self.sound_row.add_css_class("companion-alert-option-row")
         self.server_box.append(self.sound_row)
 
         sound_label = Gtk.Label(label="Alert Sound")
         sound_label.set_xalign(0.0)
         sound_label.set_hexpand(True)
+        sound_label.set_sensitive(False)
+        self.alert_sound_title_label = sound_label
         self.sound_row.append(sound_label)
 
         self.alert_sound_button = Gtk.MenuButton()
@@ -553,10 +556,13 @@ class ServerCompanionPanel(Gtk.Box):
 
         self.volume_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         self.volume_row.set_hexpand(True)
+        self.volume_row.add_css_class("companion-alert-option-row")
         self.server_box.append(self.volume_row)
 
         volume_label = Gtk.Label(label="Alert Volume")
         volume_label.set_xalign(0.0)
+        volume_label.set_sensitive(False)
+        self.alert_volume_title_label = volume_label
         self.volume_row.append(volume_label)
 
         self.alert_volume_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1)
@@ -702,6 +708,10 @@ class ServerCompanionPanel(Gtk.Box):
         self.alert_volume_scale.set_sensitive(bool(enabled))
         self.alert_volume_percent_label.set_sensitive(bool(enabled))
         self.alert_test_button.set_sensitive(bool(enabled))
+        for name in ("alert_sound_title_label", "alert_volume_title_label"):
+            label = getattr(self, name, None)
+            if label is not None:
+                label.set_sensitive(bool(enabled))
 
     def set_restart_alert_usability(self, summary: dict | None):
         summary = summary if isinstance(summary, dict) else {}
@@ -816,6 +826,10 @@ class ServerCompanionPanel(Gtk.Box):
         self.alert_volume_scale.set_sensitive(enabled)
         self.alert_volume_percent_label.set_sensitive(enabled)
         self.alert_test_button.set_sensitive(enabled)
+        for name in ("alert_sound_title_label", "alert_volume_title_label"):
+            label = getattr(self, name, None)
+            if label is not None:
+                label.set_sensitive(enabled)
         if callable(self._on_restart_alert_toggled):
             self._on_restart_alert_toggled(enabled)
 
