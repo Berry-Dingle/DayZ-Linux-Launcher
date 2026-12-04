@@ -1214,16 +1214,6 @@ def build_sidebar_toolbar(window) -> Gtk.Widget:
     attach_pointer_cursor(window.server_companion_toggle_btn)
     toolbar_icons_row.append(window.server_companion_toggle_btn)
 
-    window.refresh_status_btn = Gtk.Button()
-    window.refresh_status_btn.set_can_focus(False)
-    window.refresh_status_btn.add_css_class("flat")
-    window.refresh_status_icon = _sidebar_toolbar_icon("refreshIcon.svg")
-    window.refresh_status_btn.set_child(window.refresh_status_icon)
-    window.refresh_status_btn.set_tooltip_text("Refresh live ping, player count, queue and online status for all servers.")
-    window.refresh_status_btn.connect("clicked", window._status_refresh.toggle)
-    attach_pointer_cursor(window.refresh_status_btn)
-    toolbar_icons_row.append(window.refresh_status_btn)
-
     window.direct_connect_btn = Gtk.Button()
     window.direct_connect_btn.set_can_focus(False)
     window.direct_connect_btn.add_css_class("flat")
@@ -1238,6 +1228,16 @@ def build_sidebar_toolbar(window) -> Gtk.Widget:
     window.direct_connect_btn.connect("clicked", lambda *_a: window._on_direct_connect_clicked())
     attach_pointer_cursor(window.direct_connect_btn)
     toolbar_icons_row.append(window.direct_connect_btn)
+
+    window.refresh_status_btn = Gtk.Button()
+    window.refresh_status_btn.set_can_focus(False)
+    window.refresh_status_btn.add_css_class("flat")
+    window.refresh_status_icon = _sidebar_toolbar_icon("refreshIcon.svg")
+    window.refresh_status_btn.set_child(window.refresh_status_icon)
+    window.refresh_status_btn.set_tooltip_text("Refresh live ping, player count, queue and online status for all servers.")
+    window.refresh_status_btn.connect("clicked", window._status_refresh.toggle)
+    attach_pointer_cursor(window.refresh_status_btn)
+    toolbar_icons_row.append(window.refresh_status_btn)
 
     window.status_refresh_progress_box = Gtk.Box(
         orientation=Gtk.Orientation.VERTICAL,

@@ -234,7 +234,7 @@ When you click **Join**:
 
 ### 🔌 Direct Connect
 
-To join a server that isn't in the server list, click the **Direct Connect** icon (the plug, after the refresh icon at the top of the sidebar) and enter its `IP:Port` (the game port).
+To join a server that isn't in the server list, click the **Direct Connect** icon (the plug, just before the refresh icon at the top of the sidebar) and enter its `IP:Port` (the game port).
 
 - DZLL asks Steam for the server's query port. If Steam has no record of the server, DZLL asks you for it.
 - DZLL checks it is the right server, reads its mod list, shows its name and asks you to confirm before the normal Join.

@@ -591,10 +591,10 @@ def test_toolbar_icon_opens_card(isolated_window_state):
         _settle()
         button = win.direct_connect_btn
         refresh = win.refresh_status_btn
-        # Toolbar icon directly after the refresh icon, same look.
+        # Toolbar icon directly before the refresh icon (refresh is last), same look.
         assert button.get_parent() is refresh.get_parent()
-        assert button.get_prev_sibling() is refresh
-        assert button.get_next_sibling() is None
+        assert button.get_next_sibling() is refresh
+        assert refresh.get_next_sibling() is None
         assert button.has_css_class("flat") and isinstance(button.get_child(), Gtk.Image)
         assert (button.get_width(), button.get_height()) == (refresh.get_width(), refresh.get_height())
         assert button.get_tooltip_text() == "Direct Connect:\nJoin a server by its\nIP address and port."

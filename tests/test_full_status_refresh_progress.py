@@ -145,9 +145,10 @@ def test_toolbar_order_has_no_separator_and_keeps_fixed_sidebar_width():
     settings = body.index("toolbar_icons_row.append(settings_btn)")
     mods = body.index("toolbar_icons_row.append(window.mod_manager_header_btn)")
     companion = body.index("toolbar_icons_row.append(window.server_companion_toggle_btn)")
+    direct_connect = body.index("toolbar_icons_row.append(window.direct_connect_btn)")
     refresh = body.index("toolbar_icons_row.append(window.refresh_status_btn)")
     progress = body.index("toolbar_icons_column.append(window.status_refresh_progress_box)")
-    assert column < settings < mods < companion < refresh < progress
+    assert column < settings < mods < companion < direct_connect < refresh < progress
     assert "Gtk.Stack" not in body
     assert "Gtk.Separator" not in body
     assert '"|"' not in body and "'|'" not in body
