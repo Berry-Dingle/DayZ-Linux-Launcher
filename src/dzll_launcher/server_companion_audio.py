@@ -27,6 +27,7 @@ SERVER_COMPANION_ALERT_SOUND_CHOICES = (
 )
 
 DEFAULT_ALERT_SOUND = "female1"
+DEFAULT_ALERT_VOLUME = 30
 
 # Values saved by releases that offered only one female, male and beep sound.
 LEGACY_ALERT_SOUND_ALIASES = {
@@ -69,7 +70,7 @@ def play_alert_sound(
     try:
         volume = max(0, min(100, int(volume)))
     except Exception:
-        volume = 80
+        volume = DEFAULT_ALERT_VOLUME
     if volume <= 0:
         debug(f"audio skipped: event={event!r} volume={volume}")
         return True, None

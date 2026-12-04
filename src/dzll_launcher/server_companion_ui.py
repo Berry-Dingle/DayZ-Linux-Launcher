@@ -9,6 +9,7 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk, Pango, GLib
 from .server_companion_audio import (
     DEFAULT_ALERT_SOUND,
+    DEFAULT_ALERT_VOLUME,
     SERVER_COMPANION_ALERT_SOUND_CHOICES,
     normalize_alert_sound,
 )
@@ -569,14 +570,14 @@ class ServerCompanionPanel(Gtk.Box):
         self.volume_row.append(volume_label)
 
         self.alert_volume_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1)
-        self.alert_volume_scale.set_value(80)
+        self.alert_volume_scale.set_value(DEFAULT_ALERT_VOLUME)
         self.alert_volume_scale.set_hexpand(True)
         self.alert_volume_scale.set_draw_value(False)
         self.alert_volume_scale.set_sensitive(False)
         self.alert_volume_scale.connect("value-changed", self._on_alert_volume_changed_cb)
         self.volume_row.append(self.alert_volume_scale)
 
-        self.alert_volume_percent_label = Gtk.Label(label="30%")
+        self.alert_volume_percent_label = Gtk.Label(label=f"{DEFAULT_ALERT_VOLUME}%")
         self.alert_volume_percent_label.set_sensitive(False)
         self.volume_row.append(self.alert_volume_percent_label)
 
@@ -748,7 +749,7 @@ class ServerCompanionPanel(Gtk.Box):
         try:
             return max(0, min(100, int(round(self.alert_volume_scale.get_value()))))
         except Exception:
-            return 80
+            return DEFAULT_ALERT_VOLUME
 
     def set_alert_sound(self, value: str):
         value = normalize_alert_sound(value)

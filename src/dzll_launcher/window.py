@@ -1252,10 +1252,11 @@ class DZLLWindow(Gtk.ApplicationWindow):
         )
         try:
             self._server_companion_alert_volume = max(
-                0, min(100, int(self.settings.get("server_companion_alert_volume", 80)))
+                0, min(100, int(self.settings.get(
+                    "server_companion_alert_volume", server_companion_audio.DEFAULT_ALERT_VOLUME)))
             )
         except Exception:
-            self._server_companion_alert_volume = 80
+            self._server_companion_alert_volume = server_companion_audio.DEFAULT_ALERT_VOLUME
         self._server_companion_alert_sound = server_companion_audio.normalize_alert_sound(
             self.settings.get("server_companion_alert_sound")
         )
@@ -5313,7 +5314,7 @@ class DZLLWindow(Gtk.ApplicationWindow):
         try:
             self._server_companion_alert_volume = max(0, min(100, int(volume)))
         except Exception:
-            self._server_companion_alert_volume = 80
+            self._server_companion_alert_volume = server_companion_audio.DEFAULT_ALERT_VOLUME
         self.settings["server_companion_alert_volume"] = self._server_companion_alert_volume
         try:
             save_settings(self.settings)
@@ -5357,7 +5358,7 @@ class DZLLWindow(Gtk.ApplicationWindow):
     def _play_server_companion_alert_sound(self, event: str):
         return server_companion_audio.play_alert_sound(
             event,
-            volume=getattr(self, "_server_companion_alert_volume", 80),
+            volume=getattr(self, "_server_companion_alert_volume", server_companion_audio.DEFAULT_ALERT_VOLUME),
             sound=getattr(self, "_server_companion_alert_sound", server_companion_audio.DEFAULT_ALERT_SOUND),
             debug=self._debug_server_companion_alert,
         )

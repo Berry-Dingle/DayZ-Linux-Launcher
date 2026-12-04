@@ -73,6 +73,13 @@ def test_legacy_saved_value_plays_voice_one(env):
     assert env["launched"][0][0][-1] == os.path.join(audio.AUDIO_DIR, "MaleVoice1_Restart.mp3")
 
 
+def test_default_alert_volume_is_thirty_everywhere():
+    from dzll_launcher.settings import DEFAULTS
+
+    assert audio.DEFAULT_ALERT_VOLUME == 30
+    assert DEFAULTS["server_companion_alert_volume"] == audio.DEFAULT_ALERT_VOLUME
+
+
 def test_bundled_alert_files_exist():
     for sounds in audio.SERVER_COMPANION_ALERT_SOUNDS.values():
         for name in sounds.values():
@@ -111,7 +118,7 @@ def test_invalid_volume_and_unknown_choices_fall_back(env):
 
     assert result == (True, None)
     cmd = env["launched"][0][0]
-    assert "volume=0.80" in cmd
+    assert "volume=0.30" in cmd
     assert cmd[-1] == os.path.join(audio.AUDIO_DIR, "FemaleVoice1_Online.mp3")
 
 
