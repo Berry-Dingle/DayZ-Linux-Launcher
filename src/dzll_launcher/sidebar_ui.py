@@ -1224,6 +1224,21 @@ def build_sidebar_toolbar(window) -> Gtk.Widget:
     attach_pointer_cursor(window.refresh_status_btn)
     toolbar_icons_row.append(window.refresh_status_btn)
 
+    window.direct_connect_btn = Gtk.Button()
+    window.direct_connect_btn.set_can_focus(False)
+    window.direct_connect_btn.add_css_class("flat")
+    window.direct_connect_btn.set_child(_sidebar_toolbar_icon("directConnectIcon.svg"))
+    window.direct_connect_btn.set_tooltip_text(
+        "Direct Connect:\nJoin a server by its\nIP address and port."
+    )
+    try:
+        window.direct_connect_btn.set_accessible_name("Direct Connect")
+    except Exception:
+        pass
+    window.direct_connect_btn.connect("clicked", lambda *_a: window._on_direct_connect_clicked())
+    attach_pointer_cursor(window.direct_connect_btn)
+    toolbar_icons_row.append(window.direct_connect_btn)
+
     window.status_refresh_progress_box = Gtk.Box(
         orientation=Gtk.Orientation.VERTICAL,
         spacing=2,
@@ -1597,13 +1612,6 @@ def build_sidebar(window, include_toolbar: bool = True) -> Gtk.Widget:
         ),
     ))
     sidebar.append(default_filters)
-
-    sidebar.append(hr())
-
-    window.direct_connect_btn = Gtk.Button(label="DIRECT CONNECT")
-    window.direct_connect_btn.set_tooltip_text("Join a server by its IP address and port")
-    window.direct_connect_btn.connect("clicked", lambda *_a: window._on_direct_connect_clicked())
-    sidebar.append(window.direct_connect_btn)
 
     sidebar.append(hr())
 
