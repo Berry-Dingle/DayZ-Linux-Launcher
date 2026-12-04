@@ -34,7 +34,7 @@ DEFAULTS: Dict[str, Any] = {
 
     # Server Companion
     "server_companion_restart_alert_enabled": False,
-    "server_companion_alert_sound": "female",
+    "server_companion_alert_sound": "female1",
     "server_companion_alert_volume": 30,
 
     # Updates

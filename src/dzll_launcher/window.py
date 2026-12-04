@@ -1256,11 +1256,9 @@ class DZLLWindow(Gtk.ApplicationWindow):
             )
         except Exception:
             self._server_companion_alert_volume = 80
-        self._server_companion_alert_sound = str(
-            self.settings.get("server_companion_alert_sound", "female") or "female"
+        self._server_companion_alert_sound = server_companion_audio.normalize_alert_sound(
+            self.settings.get("server_companion_alert_sound")
         )
-        if self._server_companion_alert_sound not in server_companion_audio.SERVER_COMPANION_ALERT_SOUNDS["online"]:
-            self._server_companion_alert_sound = "female"
 
         self.server_companion_panel = ServerCompanionPanel()
         self.server_companion_panel.set_on_clear(self.clear_server_companion)
@@ -5323,9 +5321,7 @@ class DZLLWindow(Gtk.ApplicationWindow):
             pass
 
     def set_server_companion_alert_sound(self, sound: str):
-        sound = str(sound or "female")
-        if sound not in server_companion_audio.SERVER_COMPANION_ALERT_SOUNDS["online"]:
-            sound = "female"
+        sound = server_companion_audio.normalize_alert_sound(sound)
         self._server_companion_alert_sound = sound
         self.settings["server_companion_alert_sound"] = sound
         try:
@@ -5362,7 +5358,7 @@ class DZLLWindow(Gtk.ApplicationWindow):
         return server_companion_audio.play_alert_sound(
             event,
             volume=getattr(self, "_server_companion_alert_volume", 80),
-            sound=getattr(self, "_server_companion_alert_sound", "female"),
+            sound=getattr(self, "_server_companion_alert_sound", server_companion_audio.DEFAULT_ALERT_SOUND),
             debug=self._debug_server_companion_alert,
         )
 

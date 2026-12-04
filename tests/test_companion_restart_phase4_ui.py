@@ -601,11 +601,11 @@ def test_alert_toggle_sound_and_volume_controls_remain_unchanged():
         alert_volume_percent_label=FakeWidget(),
         alert_test_button=FakeWidget(),
         alert_sound_label=FakeWidget(),
-        _alert_sound_value="female",
+        _alert_sound_value="female1",
     )
 
     ServerCompanionPanel.set_restart_alert_enabled(panel, True)
-    ServerCompanionPanel.set_alert_sound(panel, "beep")
+    ServerCompanionPanel.set_alert_sound(panel, "beep2")
     ServerCompanionPanel.set_alert_volume(panel, 65)
 
     assert panel.restart_alert_switch.active
@@ -613,8 +613,8 @@ def test_alert_toggle_sound_and_volume_controls_remain_unchanged():
     assert panel.alert_volume_scale.sensitive
     assert panel.alert_volume_percent_label.sensitive
     assert panel.alert_test_button.sensitive
-    assert panel._alert_sound_value == "beep"
-    assert panel.alert_sound_label.text == "Beep Alarm ∨"
+    assert panel._alert_sound_value == "beep2"
+    assert panel.alert_sound_label.text == "Beep Sound 2 ∨"
     assert panel.alert_volume_scale.value == 65
     assert panel.alert_volume_percent_label.text == "65%"
 

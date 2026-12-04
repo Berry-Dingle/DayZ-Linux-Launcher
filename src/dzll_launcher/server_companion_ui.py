@@ -7,6 +7,11 @@ import time
 import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk, Pango, GLib
+from .server_companion_audio import (
+    DEFAULT_ALERT_SOUND,
+    SERVER_COMPANION_ALERT_SOUND_CHOICES,
+    normalize_alert_sound,
+)
 from .ui_row import PING_CLASSES, attach_pointer_cursor, mini_switch, ping_class
 
 
@@ -18,10 +23,8 @@ EMPTY_BREATHE_COLORS = (
     (79, 214, 200),
     (255, 255, 255),
 )
-ALERT_SOUND_OPTIONS = (
-    ("female", "Female Voice"),
-    ("male", "Male Voice"),
-    ("beep", "Beep Alarm"),
+ALERT_SOUND_OPTIONS = tuple(
+    (value, label) for value, label, _online, _restart in SERVER_COMPANION_ALERT_SOUND_CHOICES
 )
 RESTART_CONFIDENCE_STYLE_CLASSES = {
     "low": "ping-orange",
@@ -271,7 +274,7 @@ class ServerCompanionPanel(Gtk.Box):
         self._on_delete_learning = None
         self._docked = True
         self._join_sensitivity_resolver = None
-        self._alert_sound_value = "female"
+        self._alert_sound_value = DEFAULT_ALERT_SOUND
         self._empty_breathe_timer_id = 0
         self._empty_clock_timer_id = 0
         self._restart_countdown_colon_timer_id = 0
@@ -551,7 +554,7 @@ class ServerCompanionPanel(Gtk.Box):
             sound_menu.append(option_btn)
         self.alert_sound_popover.set_child(sound_menu)
         self.alert_sound_button.set_popover(self.alert_sound_popover)
-        self.set_alert_sound("female")
+        self.set_alert_sound(DEFAULT_ALERT_SOUND)
         self.sound_row.append(self.alert_sound_button)
 
         self.volume_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
@@ -748,10 +751,9 @@ class ServerCompanionPanel(Gtk.Box):
             return 80
 
     def set_alert_sound(self, value: str):
-        if value not in {v for v, _label in ALERT_SOUND_OPTIONS}:
-            value = "female"
+        value = normalize_alert_sound(value)
         self._alert_sound_value = value
-        label = next((label for v, label in ALERT_SOUND_OPTIONS if v == value), "Female Voice")
+        label = next((label for v, label in ALERT_SOUND_OPTIONS if v == value), "Female Voice 1")
         self.alert_sound_label.set_text(f"{label} ∨")
 
     def set_alert_volume(self, volume: int):
