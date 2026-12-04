@@ -1896,10 +1896,20 @@ def get_app_css(
           min-height: 0;
         }}
 
+        /* Standard on/off toggle (ui_row.mini_switch): sidebar, Settings
+           and Server Companion. The panel selectors cover the undocked
+           Server Companion window, which is outside .dzll-app-root. */
         .dzll-app-root button.sidebar-mini-toggle,
         .dzll-app-root button.sidebar-mini-toggle:hover,
         .dzll-app-root button.sidebar-mini-toggle:active,
-        .dzll-app-root button.sidebar-mini-toggle:checked {{
+        .dzll-app-root button.sidebar-mini-toggle:checked,
+        .dzll-app-root button.sidebar-mini-toggle:disabled,
+        .server-companion-panel button.sidebar-mini-toggle,
+        .server-companion-panel button.sidebar-mini-toggle:hover,
+        .server-companion-panel button.sidebar-mini-toggle:active,
+        .server-companion-panel button.sidebar-mini-toggle:checked,
+        .server-companion-panel button.sidebar-mini-toggle:disabled,
+        .server-companion-panel:backdrop button.sidebar-mini-toggle {{
           background: transparent;
           border: 0;
           box-shadow: none;
@@ -1909,37 +1919,65 @@ def get_app_css(
           min-width: 0;
         }}
 
-        .dzll-app-root box.sidebar-mini-switch {{
+        .dzll-app-root button.sidebar-mini-toggle:focus-visible box.sidebar-mini-switch,
+        .server-companion-panel button.sidebar-mini-toggle:focus-visible box.sidebar-mini-switch {{
+          outline: 2px solid @dzll_focus;
+          outline-offset: 1px;
+        }}
+
+        .dzll-app-root box.sidebar-mini-switch,
+        .server-companion-panel box.sidebar-mini-switch,
+        .server-companion-panel:backdrop box.sidebar-mini-switch {{
           background: @dzll_surface_control;
           border: 1px solid @dzll_border;
           border-radius: 999px;
           padding: 2px;
           min-height: 0;
           min-width: 0;
+          opacity: 1;
         }}
 
-        .dzll-app-root box.sidebar-mini-switch:hover {{
+        .dzll-app-root box.sidebar-mini-switch:hover,
+        .server-companion-panel box.sidebar-mini-switch:hover {{
           background: @dzll_control_hover;
         }}
 
-        .dzll-app-root box.sidebar-mini-switch.sidebar-mini-switch-on {{
+        .dzll-app-root box.sidebar-mini-switch.sidebar-mini-switch-on,
+        .server-companion-panel box.sidebar-mini-switch.sidebar-mini-switch-on,
+        .server-companion-panel:backdrop box.sidebar-mini-switch.sidebar-mini-switch-on {{
           background: @dzll_accent;
           border-color: @dzll_focus;
         }}
 
-        .dzll-app-root box.sidebar-mini-switch.sidebar-mini-switch-on:hover {{
+        .dzll-app-root box.sidebar-mini-switch.sidebar-mini-switch-on:hover,
+        .server-companion-panel box.sidebar-mini-switch.sidebar-mini-switch-on:hover {{
           background: @dzll_accent_hover;
         }}
 
-        .dzll-app-root box.sidebar-mini-switch-knob {{
+        .dzll-app-root box.sidebar-mini-switch-knob,
+        .server-companion-panel box.sidebar-mini-switch-knob,
+        .server-companion-panel:backdrop box.sidebar-mini-switch-knob {{
           background: @dzll_text_secondary;
           border-radius: 999px;
           min-height: 0;
           min-width: 0;
         }}
 
-        .dzll-app-root box.sidebar-mini-switch.sidebar-mini-switch-on box.sidebar-mini-switch-knob {{
+        .dzll-app-root box.sidebar-mini-switch.sidebar-mini-switch-on box.sidebar-mini-switch-knob,
+        .server-companion-panel box.sidebar-mini-switch.sidebar-mini-switch-on box.sidebar-mini-switch-knob,
+        .server-companion-panel:backdrop box.sidebar-mini-switch.sidebar-mini-switch-on box.sidebar-mini-switch-knob {{
           background: @dzll_text_on_accent;
+        }}
+
+        .dzll-app-root button.sidebar-mini-toggle:disabled box.sidebar-mini-switch,
+        .server-companion-panel button.sidebar-mini-toggle:disabled box.sidebar-mini-switch {{
+          background: @dzll_control_disabled;
+          border-color: @dzll_border;
+        }}
+
+        .dzll-app-root button.sidebar-mini-toggle:disabled box.sidebar-mini-switch-knob,
+        .server-companion-panel button.sidebar-mini-toggle:disabled box.sidebar-mini-switch-knob {{
+          background: @dzll_text_disabled;
         }}
         
         /* ---------- Sidebar disclaimer ---------- */

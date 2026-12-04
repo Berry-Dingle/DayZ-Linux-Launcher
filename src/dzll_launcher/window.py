@@ -10241,7 +10241,7 @@ class DZLLWindow(Gtk.ApplicationWindow):
     def _sync_start_steam_on_join_setting_widget(self) -> None:
         try:
             widget = getattr(self, "_settings_widgets", {}).get("start_steam_on_join")
-            if isinstance(widget, Gtk.Switch):
+            if isinstance(widget, (Gtk.Switch, Gtk.ToggleButton)):
                 old_guard = bool(getattr(self, "_settings_update_guard", False))
                 try:
                     self._settings_update_guard = True

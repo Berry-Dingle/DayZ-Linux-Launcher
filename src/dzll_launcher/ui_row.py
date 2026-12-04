@@ -434,6 +434,44 @@ def attach_pointer_cursor(widget: Gtk.Widget):
     widget.add_controller(motion)
 
 
+def mini_switch(active: bool = False) -> Gtk.ToggleButton:
+    """The app's standard on/off toggle (the sidebar style).
+
+    A flat ToggleButton holding a 40x20 pill track with a 14 px knob. It
+    exposes the usual ``active`` property, so ``get_active``/``set_active``,
+    ``toggled`` and ``notify::active`` all work.
+    """
+    toggle = Gtk.ToggleButton()
+    toggle.add_css_class("sidebar-mini-toggle")
+    toggle.set_hexpand(False)
+    toggle.set_halign(Gtk.Align.START)
+    toggle.set_valign(Gtk.Align.CENTER)
+    toggle.set_size_request(40, 20)
+
+    track = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+    track.add_css_class("sidebar-mini-switch")
+    track.set_size_request(40, 20)
+    knob = Gtk.Box()
+    knob.add_css_class("sidebar-mini-switch-knob")
+    knob.set_size_request(14, 14)
+    track.append(knob)
+    toggle.set_child(track)
+
+    def sync_visual_state(_toggle=None):
+        if bool(toggle.get_active()):
+            track.add_css_class("sidebar-mini-switch-on")
+            knob.set_margin_start(20)
+        else:
+            track.remove_css_class("sidebar-mini-switch-on")
+            knob.set_margin_start(0)
+
+    toggle.connect("toggled", sync_visual_state)
+    toggle.set_active(bool(active))
+    sync_visual_state()
+    attach_pointer_cursor(toggle)
+    return toggle
+
+
 class ServerObject(GObject.Object):
     __gtype_name__ = "ServerObject"
 

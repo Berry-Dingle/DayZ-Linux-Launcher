@@ -16,7 +16,7 @@ from .config import IMAGES_DIR, APP_VERSION, RELEASES_URL
 from .settings import save_settings, reset_settings, autodetect_workshop_dir
 from .sidebar_ui import store_sidebar_filter_toggle_states
 from .storage import save_last_played
-from .ui_row import hr, attach_pointer_cursor
+from .ui_row import hr, attach_pointer_cursor, mini_switch
 from .mods_ui import ModsManagerOverlay
 from .mod_manager_recovery import (
     launch_native_steam,
@@ -1297,9 +1297,7 @@ class SettingsUI:
             except Exception:
                 pass
 
-        sw = Gtk.Switch()
-        sw.set_active(bool(self._win.settings.get(key, False)))
-        attach_pointer_cursor(sw)
+        sw = mini_switch(bool(self._win.settings.get(key, False)))
 
         if tooltip:
             row.set_tooltip_text(tooltip)
@@ -1892,7 +1890,7 @@ class SettingsUI:
                         except Exception:
                             pass
 
-                elif isinstance(w, Gtk.Switch):
+                elif isinstance(w, (Gtk.Switch, Gtk.ToggleButton)):
                     w.set_active(bool(val))
 
                 elif isinstance(w, Gtk.CheckButton):

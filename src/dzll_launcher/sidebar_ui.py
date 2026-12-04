@@ -22,7 +22,7 @@ from .config import (
 )
 
 from .settings import save_settings
-from .ui_row import hr, attach_pointer_cursor
+from .ui_row import hr, attach_pointer_cursor, mini_switch
 from .mod_search import parse_required_mod_query, split_mod_search_operator
 
 _MOD_SEARCH_OPERATOR_RE = re.compile(r"(^|\s)(mods:|-mods=)", re.IGNORECASE)
@@ -1350,37 +1350,7 @@ def build_sidebar(window, include_toolbar: bool = True) -> Gtk.Widget:
         row.set_hexpand(True)
         row.set_halign(Gtk.Align.FILL)
 
-        toggle = Gtk.ToggleButton()
-        toggle.add_css_class("sidebar-mini-toggle")
-        toggle.set_hexpand(False)
-        toggle.set_halign(Gtk.Align.START)
-        toggle.set_valign(Gtk.Align.CENTER)
-        toggle.set_size_request(40, 20)
-
-        track = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
-        track.add_css_class("sidebar-mini-switch")
-        track.set_size_request(40, 20)
-        knob = Gtk.Box()
-        knob.add_css_class("sidebar-mini-switch-knob")
-        knob.set_size_request(14, 14)
-        track.append(knob)
-        toggle.set_child(track)
-
-        def sync_visual_state(_toggle=None):
-            if bool(toggle.get_active()):
-                track.add_css_class("sidebar-mini-switch-on")
-                knob.set_margin_start(20)
-            else:
-                try:
-                    track.remove_css_class("sidebar-mini-switch-on")
-                except Exception:
-                    pass
-                knob.set_margin_start(0)
-
-        toggle.connect("toggled", sync_visual_state)
-        toggle.set_active(bool(active))
-        sync_visual_state()
-        attach_pointer_cursor(toggle)
+        toggle = mini_switch(active)
 
         lbl = Gtk.Label(label=label, xalign=0)
         lbl.set_hexpand(True)

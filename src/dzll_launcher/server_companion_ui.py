@@ -7,7 +7,7 @@ import time
 import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk, Pango, GLib
-from .ui_row import PING_CLASSES, attach_pointer_cursor, ping_class
+from .ui_row import PING_CLASSES, attach_pointer_cursor, mini_switch, ping_class
 
 
 EMPTY_TEXT = "Join a server to begin monitoring"
@@ -509,8 +509,7 @@ class ServerCompanionPanel(Gtk.Box):
         restart_alert_label.set_hexpand(True)
         restart_alert_row.append(restart_alert_label)
 
-        self.restart_alert_switch = Gtk.Switch()
-        self.restart_alert_switch.set_active(False)
+        self.restart_alert_switch = mini_switch(False)
         self.restart_alert_switch.connect("notify::active", self._on_restart_alert_clicked)
         restart_alert_row.append(self.restart_alert_switch)
 
