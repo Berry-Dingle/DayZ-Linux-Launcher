@@ -10,6 +10,7 @@ import pytest
 from dzll_launcher import config
 from dzll_launcher import status_refresh_controller
 from dzll_launcher.status_refresh_controller import StatusRefreshController, StatusRefreshWidgets
+from test_core_startup_robustness import isolated_window_state  # noqa: F401  (fixture)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -549,3 +550,52 @@ def test_refresh_spin_css_is_scoped_and_turns_counter_clockwise():
     assert "to {{ -gtk-icon-transform: rotate(-1turn); }}" in source
     assert ".dzll-app-root image.status-refresh-spinning {{" in source
     assert "animation: dzll-status-refresh-spin 1s linear infinite;" in source
+
+
+def test_real_window_returns_to_its_height_after_the_progress_line_hides(isolated_window_state):
+    """At minimum height the window grows for the progress line; it must shrink back afterwards."""
+    import time
+
+    import gi
+
+    gi.require_version("Gtk", "4.0")
+    from gi.repository import GLib, Gtk
+
+    from dzll_launcher import window as window_module
+    from test_core_startup_robustness import _close_window, _new_app
+
+    def iterate_until(predicate, timeout=3.0):
+        ctx = GLib.MainContext.default()
+        deadline = time.monotonic() + timeout
+        while not predicate() and time.monotonic() < deadline:
+            ctx.iteration(False)
+            time.sleep(0.005)
+        return predicate()
+
+    def settle(seconds=0.3):
+        iterate_until(lambda: False, timeout=seconds)
+
+    app = _new_app()
+    window = window_module.DZLLWindow(app)
+    try:
+        window.present()
+        assert iterate_until(lambda: window.get_mapped() and window.get_height() > 0)
+        settle()
+        if window.is_maximized() or window.is_fullscreen():
+            pytest.skip("window manager maximized the test window")
+        idle_height = window.get_height()
+        minimum = window.measure(Gtk.Orientation.VERTICAL, window.get_width())[0]
+        if idle_height > minimum:
+            pytest.skip("window opened above its minimum height; nothing grows")
+
+        controller = window._status_refresh
+        assert controller.show_external_progress(1, 10) is True
+        assert iterate_until(lambda: window.get_height() > idle_height)
+        settle()
+        assert window.get_height() > idle_height
+
+        controller.end_external_progress()
+        assert window.status_refresh_progress_box.get_visible() is False
+        assert iterate_until(lambda: window.get_height() == idle_height)
+    finally:
+        _close_window(app, window)

@@ -99,8 +99,80 @@ class StatusRefreshController:
         self.progress_last_rendered = 0
         self.scroll_value = None
         self.cursor_controller_attached = False
+        self._pre_progress_window_height = None
 
     # ------------------------------------------------------------- sidebar UI
+
+    @staticmethod
+    def _progress_window(box):
+        """The normal (not maximized or fullscreen) window holding ``box``, or None."""
+        try:
+            root = box.get_root()
+        except Exception:
+            return None
+        if not isinstance(root, Gtk.Window):
+            return None
+        try:
+            if root.is_maximized() or root.is_fullscreen():
+                return None
+        except Exception:
+            return None
+        return root
+
+    def _show_progress_box(self, box):
+        """Show the progress line, first remembering the window height.
+
+        At its minimum height the window grows to fit the progress line.
+        GTK never shrinks a window again by itself, so ``_hide_progress_box``
+        puts the remembered height back.
+        """
+        try:
+            was_visible = bool(box.get_visible())
+        except Exception:
+            was_visible = True
+        if not was_visible:
+            window = self._progress_window(box)
+            height = 0
+            if window is not None:
+                try:
+                    height = int(window.get_height())
+                    if height <= 0:
+                        height = int(window.get_default_size()[1])
+                except Exception:
+                    height = 0
+            self._pre_progress_window_height = height if height > 0 else None
+        box.set_visible(True)
+
+    def _hide_progress_box(self, box):
+        """Hide the progress line and undo the window growth it caused."""
+        saved_height = self._pre_progress_window_height
+        self._pre_progress_window_height = None
+        try:
+            was_visible = bool(box.get_visible())
+            grown_by = int(box.get_height())
+        except Exception:
+            was_visible = False
+            grown_by = 0
+        box.set_visible(False)
+        if not was_visible or not saved_height:
+            return
+        window = self._progress_window(box)
+        if window is None:
+            return
+        try:
+            width = int(window.get_width())
+            height = int(window.get_height())
+        except Exception:
+            return
+        # Only undo growth the progress line can explain (its height plus the
+        # column spacing). A larger difference means the user resized the window.
+        if width <= 0 or height <= saved_height or height - saved_height > grown_by + 4:
+            return
+        try:
+            window.set_default_size(width, int(saved_height))
+            window.queue_resize()
+        except Exception:
+            pass
 
     def _apply_cursor_for_state(self, btn=None):
         btn = btn or self._widgets().button
@@ -166,13 +238,13 @@ class StatusRefreshController:
                 if bar is not None:
                     bar.set_fraction(0.0)
                 if box is not None:
-                    box.set_visible(False)
+                    self._hide_progress_box(box)
             except Exception:
                 pass
             return False
         try:
             if box is not None:
-                box.set_visible(True)
+                self._show_progress_box(box)
         except Exception:
             pass
         return False
@@ -251,7 +323,7 @@ class StatusRefreshController:
         self._ensure_cursor_controller(btn)
         try:
             if running:
-                progress.set_visible(True)
+                self._show_progress_box(progress)
                 if icon is not None and not icon.has_css_class(STATUS_REFRESH_SPINNING_CLASS):
                     self.idle_tooltip = btn.get_tooltip_text()
                     icon.add_css_class(STATUS_REFRESH_SPINNING_CLASS)
