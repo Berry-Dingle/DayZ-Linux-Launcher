@@ -4370,6 +4370,10 @@ class DZLLWindow(Gtk.ApplicationWindow):
             self._server_companion_recovery_online_since = None
             self._server_companion_recovery_outage_sequence = 0
         self._server_companion_poll_token += 1
+        # A poll still in flight for the old token is discarded on return
+        # without clearing the flag, so clear it here (as stopping polling
+        # does); otherwise every later poll is skipped and the panel freezes.
+        self._server_companion_poll_inflight = False
         self._server_companion_poll_paused = False
         self._server_companion_consecutive_offline_polls = 0
         self._server_companion_first_offline_strike_mono = None
