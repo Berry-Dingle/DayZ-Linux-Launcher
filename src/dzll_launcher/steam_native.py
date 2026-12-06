@@ -317,13 +317,16 @@ class NativeSteamLaunchResult:
     error: str = ""
     executable: str = ""
     pid: int = 0
+    # No supported native Steam executable exists. Callers branch on this,
+    # never on the ``error`` text.
+    not_found: bool = False
 
 
 def launch_native_steam_silent_tracked() -> NativeSteamLaunchResult:
     steam_cmd = resolve_native_steam_cmd()
     if not steam_cmd or not os.path.isabs(str(steam_cmd)):
         return NativeSteamLaunchResult(
-            False, "Native Steam executable was not found.",
+            False, "Native Steam executable was not found.", not_found=True,
         )
     try:
         proc = subprocess.Popen(

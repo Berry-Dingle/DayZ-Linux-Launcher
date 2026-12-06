@@ -116,20 +116,33 @@ def test_runtime_write_failure_notice_is_presented_once():
 
 
 @pytest.mark.parametrize(
-    ("status", "error", "expected"),
+    ("status", "error", "error_kind", "expected"),
     [
-        ("pending_invalid", "payload is invalid", "pending_import_invalid"),
-        (
-            "pending_invalid",
-            "payload and metadata are incomplete",
-            "pending_import_metadata_invalid",
-        ),
-        ("apply_failed", "disk", "pending_import_apply_failure"),
-        ("rollback_failed", "restore", "pending_import_rollback_failure"),
+        ("pending_invalid", "payload is invalid", "invalid", "pending_import_invalid"),
+        # The kind decides, not the message wording.
+        ("pending_invalid", "metadata is incomplete", "invalid", "pending_import_invalid"),
+        ("pending_invalid", "anything", "metadata", "pending_import_metadata_invalid"),
+        ("apply_failed", "disk", "", "pending_import_apply_failure"),
+        ("rollback_failed", "restore", "", "pending_import_rollback_failure"),
     ],
 )
 def test_pending_import_startup_error_kind_preserves_transaction_stage(
-    status, error, expected
+    status, error, error_kind, expected
 ):
-    result = SimpleNamespace(status=status, error=error)
+    result = SimpleNamespace(status=status, error=error, error_kind=error_kind)
     assert window_module._pending_import_startup_error_kind(result) == expected
+
+
+def test_incomplete_pending_pair_is_classified_as_metadata(tmp_path):
+    from dzll_launcher import companion_learning_transfer as transfer
+
+    payload, _metadata = transfer.pending_import_paths(tmp_path)
+    payload.write_bytes(b"{}")
+    result = transfer.apply_pending_import_at_startup(
+        config_dir=tmp_path, live_path=tmp_path / "live.json"
+    )
+    assert result.status == "pending_invalid"
+    assert result.error_kind == transfer.PENDING_ERROR_METADATA
+    assert window_module._pending_import_startup_error_kind(result) == (
+        "pending_import_metadata_invalid"
+    )

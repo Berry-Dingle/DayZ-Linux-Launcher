@@ -28,7 +28,8 @@ from .steam_native import (
     dayz_steam_library,
     dayz_workshop_content_dir,
     detect_steam_client_state,
-    launch_native_steam_silent,
+    NativeSteamLaunchResult,
+    launch_native_steam_silent_tracked,
     native_steam_libraries,
     resolve_native_steam_cmd,
     resolve_steam_runtime_state,
@@ -127,8 +128,8 @@ def _wait_for_native_steam_stopped(timeout_s: float = 45.0) -> bool:
     return _mod_manager_steam_state() is SteamClientState.OFFLINE
 
 
-def _launch_native_steam_silent() -> tuple[bool, str]:
-    return launch_native_steam_silent()
+def _launch_native_steam_silent() -> NativeSteamLaunchResult:
+    return launch_native_steam_silent_tracked()
 
 
 def _migrate_legacy_pending_delete_file() -> tuple[bool, str]:
@@ -3195,8 +3196,9 @@ class ModsManagerOverlay:
         )
 
     def _start_native_steam_for_manage(self) -> None:
-        start_ok, start_error = _launch_native_steam_silent()
-        if not start_ok and start_error == "Native Steam executable was not found.":
+        launch = _launch_native_steam_silent()
+        start_ok, start_error = launch.ok, launch.error
+        if not start_ok and launch.not_found:
             self._set_mod_operation_pending(False)
             self._set_mod_operation_status("Native Steam not found.", running=False)
             return
@@ -3754,8 +3756,9 @@ class ModsManagerOverlay:
         )
 
     def _start_native_steam_for_unsubscribe_all(self) -> None:
-        start_ok, start_error = _launch_native_steam_silent()
-        if not start_ok and start_error == "Native Steam executable was not found.":
+        launch = _launch_native_steam_silent()
+        start_ok, start_error = launch.ok, launch.error
+        if not start_ok and launch.not_found:
             self._set_mod_operation_pending(False)
             self._set_mod_operation_status("Native Steam not found.", running=False)
             self._confirm_show(
@@ -3898,8 +3901,9 @@ class ModsManagerOverlay:
         )
 
     def _start_native_steam_for_batch_unsubscribe(self, selected_ids: list[int]) -> None:
-        start_ok, start_error = _launch_native_steam_silent()
-        if not start_ok and start_error == "Native Steam executable was not found.":
+        launch = _launch_native_steam_silent()
+        start_ok, start_error = launch.ok, launch.error
+        if not start_ok and launch.not_found:
             self._set_mod_operation_pending(False)
             self._set_mod_operation_status("Native Steam not found.", running=False)
             self._confirm_show(

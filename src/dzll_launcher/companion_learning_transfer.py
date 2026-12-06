@@ -85,8 +85,19 @@ class ExternalLearningValidationError(ValueError):
     pass
 
 
+PENDING_ERROR_INVALID = "invalid"
+PENDING_ERROR_METADATA = "metadata"
+
+
 class PendingImportError(RuntimeError):
-    pass
+    """``kind`` says which part of a pending replacement failed.
+
+    Diagnostics branch on ``kind``, never on the message text.
+    """
+
+    def __init__(self, message: str = "", kind: str = PENDING_ERROR_INVALID):
+        super().__init__(message)
+        self.kind = kind
 
 
 def format_learned_server_records(count: int) -> str:
@@ -141,6 +152,7 @@ class StartupImportResult:
     error: str | None = None
     pending_path: Path | None = None
     live_path: Path | None = None
+    error_kind: str = ""
 
     @property
     def notice_title(self) -> str | None:
@@ -352,7 +364,7 @@ def read_pending_import(
         return None
     if not payload_path.exists() or not metadata_path.exists():
         if strict:
-            raise PendingImportError("Pending database replacement payload and metadata are incomplete.")
+            raise PendingImportError("Pending database replacement payload and metadata are incomplete.", kind=PENDING_ERROR_METADATA)
         return None
     try:
         try:
@@ -363,24 +375,25 @@ def read_pending_import(
             )
         except Exception as exc:
             raise PendingImportError(
-                f"Pending database replacement metadata is invalid: {exc}"
+                f"Pending database replacement metadata is invalid: {exc}",
+                kind=PENDING_ERROR_METADATA,
             ) from exc
         if not isinstance(metadata, dict) or set(metadata) != PENDING_METADATA_FIELDS:
-            raise PendingImportError("Pending database replacement metadata fields are incomplete or unknown.")
+            raise PendingImportError("Pending database replacement metadata fields are incomplete or unknown.", kind=PENDING_ERROR_METADATA)
         if metadata.get("pending_format_version") != PENDING_FORMAT_VERSION:
-            raise PendingImportError("Pending database replacement metadata version is unsupported.")
+            raise PendingImportError("Pending database replacement metadata version is unsupported.", kind=PENDING_ERROR_METADATA)
         if type(metadata.get("schema_version")) is not int or type(metadata.get("server_count")) is not int or metadata["server_count"] < 0:
-            raise PendingImportError("Pending database replacement metadata numeric fields are invalid.")
+            raise PendingImportError("Pending database replacement metadata numeric fields are invalid.", kind=PENDING_ERROR_METADATA)
         if metadata["schema_version"] != SCHEMA4_ROOT_VERSION:
-            raise PendingImportError("Pending database replacement metadata schema is unsupported.")
+            raise PendingImportError("Pending database replacement metadata schema is unsupported.", kind=PENDING_ERROR_METADATA)
         if not isinstance(metadata.get("payload_sha256"), str) or len(metadata["payload_sha256"]) != 64:
-            raise PendingImportError("Pending database replacement metadata SHA-256 is invalid.")
+            raise PendingImportError("Pending database replacement metadata SHA-256 is invalid.", kind=PENDING_ERROR_METADATA)
         try:
             int(metadata["payload_sha256"], 16)
         except ValueError as exc:
-            raise PendingImportError("Pending database replacement metadata SHA-256 is invalid.") from exc
+            raise PendingImportError("Pending database replacement metadata SHA-256 is invalid.", kind=PENDING_ERROR_METADATA) from exc
         if not isinstance(metadata.get("source_filename"), str) or not isinstance(metadata.get("staged_at"), str):
-            raise PendingImportError("Pending database replacement display metadata is invalid.")
+            raise PendingImportError("Pending database replacement display metadata is invalid.", kind=PENDING_ERROR_METADATA)
         if not metadata["source_filename"] or Path(metadata["source_filename"]).name != metadata["source_filename"]:
             raise PendingImportError("Pending database replacement source filename is invalid.")
         try:
@@ -395,16 +408,16 @@ def read_pending_import(
             raise PendingImportError(str(exc)) from exc
         digest = _sha256(payload)
         if digest != metadata.get("payload_sha256"):
-            raise PendingImportError("Pending database replacement SHA-256 does not match metadata.")
+            raise PendingImportError("Pending database replacement SHA-256 does not match metadata.", kind=PENDING_ERROR_METADATA)
         validated = validate_external_learning_bytes(
             payload, source_filename=str(metadata.get("source_filename") or "pending import")
         )
         if validated.sha256 != digest:
             raise PendingImportError("Pending canonical SHA-256 verification failed.")
         if validated.schema_version != metadata.get("schema_version"):
-            raise PendingImportError("Pending schema version does not match metadata.")
+            raise PendingImportError("Pending schema version does not match metadata.", kind=PENDING_ERROR_METADATA)
         if validated.server_count != metadata.get("server_count"):
-            raise PendingImportError("Pending server count does not match metadata.")
+            raise PendingImportError("Pending server count does not match metadata.", kind=PENDING_ERROR_METADATA)
         return PendingLearningImport(
             payload_path, metadata_path, digest, validated.schema_version,
             validated.server_count, str(metadata.get("source_filename") or "pending import"),
@@ -443,6 +456,7 @@ def apply_pending_import_at_startup(
         return StartupImportResult(
             "pending_invalid", safe_to_initialize=live.exists(), error=str(exc),
             pending_path=payload_path, live_path=live,
+            error_kind=str(getattr(exc, "kind", PENDING_ERROR_INVALID)),
         )
     imported = pending.canonical_bytes
     prior_exists = False

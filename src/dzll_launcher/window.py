@@ -474,8 +474,7 @@ def _pending_import_startup_error_kind(result) -> str:
     if status == "apply_failed":
         return "pending_import_apply_failure"
     if status == "pending_invalid":
-        error = str(getattr(result, "error", "") or "").lower()
-        if "metadata" in error or "incomplete" in error:
+        if str(getattr(result, "error_kind", "") or "") == "metadata":
             return "pending_import_metadata_invalid"
         return "pending_import_invalid"
     return "pending_import_startup_failure"
