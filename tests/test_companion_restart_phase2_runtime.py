@@ -745,7 +745,9 @@ def test_atomic_save_failure_disables_future_persistence_without_corrupting_prev
     notice = value.pending_notice
     assert notice.kind == "persistence_write_failed"
     assert "not being saved" in notice.title.lower()
-    assert "OSError: disk" in notice.body
+    assert "OSError: disk" not in notice.body
+    assert notice.detail == "OSError: disk"
+    assert notice.code == "DZLL-E0602"
     assert value.persistence_error == "OSError: disk"
     assert value.pending_notice == notice
 

@@ -13,6 +13,8 @@ from typing import Callable
 
 from gi.repository import Gio
 
+from . import error_codes
+
 # (setting value, menu label, online file, restart-warning file), in menu order.
 SERVER_COMPANION_ALERT_SOUND_CHOICES = (
     ("female1", "Female Voice 1", "FemaleVoice1_Online.mp3", "FemaleVoice1_Restart.mp3"),
@@ -52,6 +54,12 @@ def normalize_alert_sound(value) -> str:
 
 
 AUDIO_DIR = os.path.join(os.path.dirname(__file__), "audio")
+NO_PLAYER_TEXT = error_codes.with_code_suffix(
+    "Alert audio unavailable: install FFmpeg / ffplay", error_codes.E0650
+)
+ALERT_FILE_MISSING_TEXT = error_codes.with_code_suffix(
+    "Alert audio file missing. Reinstall DZLL to restore it.", error_codes.E0651
+)
 BACK_ONLINE_NOTIFICATION_ID = "dzll-server-companion-back-online"
 
 
@@ -90,7 +98,8 @@ def play_alert_sound(
         )
     if not os.path.exists(audio_path):
         debug("audio unavailable: selected/fallback file missing")
-        return False, "Alert audio file missing"
+        error_codes.log_error(error_codes.E0651, f"{audio_name} and the fallback are missing")
+        return False, ALERT_FILE_MISSING_TEXT
     player = shutil.which("ffplay")
     cmd = None
     if player:
@@ -101,7 +110,8 @@ def play_alert_sound(
             cmd = [player, "-g", str(volume), audio_path]
     if not cmd:
         debug("audio unavailable: no ffplay or mpg123 found")
-        return False, "Alert audio unavailable: install FFmpeg / ffplay"
+        error_codes.log_error(error_codes.E0650, "neither ffplay nor mpg123 was found")
+        return False, NO_PLAYER_TEXT
     try:
         subprocess.Popen(
             cmd,
@@ -112,7 +122,8 @@ def play_alert_sound(
         return True, None
     except Exception as exc:
         debug(f"audio process launch failed: {exc!r}")
-        return False, "Alert audio unavailable: install FFmpeg / ffplay"
+        error_codes.log_error(error_codes.E0650, f"{cmd[0]} could not be started", exc=exc)
+        return False, NO_PLAYER_TEXT
 
 
 def send_back_online_notification(get_application: Callable[[], object], snapshot) -> None:

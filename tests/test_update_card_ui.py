@@ -196,12 +196,16 @@ def test_update_card_download_states(isolated_window_state, monkeypatch):
 
         # Failure: message, retry and the release page.
         def fail(*_a, **_k):
-            raise update_package.UpdateError("The download failed (HTTP 500).")
+            raise update_package.UpdateError(
+                "The download failed (HTTP 500).", code=update_package.error_codes.E0704
+            )
         monkeypatch.setattr(update_ui_module.update_package, "prepare_update", fail)
         ui.start_update()
         _settle(0.3)
         assert ui.state == "error"
-        assert ui.update_sub_lbl.get_text() == "The download failed (HTTP 500)."
+        assert ui.update_sub_lbl.get_text() == (
+            "The download failed (HTTP 500).\n\nError code: DZLL-E0704"
+        )
         assert _labels(ui) == ["TRY AGAIN", "OPEN RELEASE PAGE"]
         assert not ui.command_lbl.get_visible()
     finally:

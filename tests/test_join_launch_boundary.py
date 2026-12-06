@@ -205,7 +205,8 @@ def test_popen_failure_restores_dismissable_error_button(monkeypatch):
     assert host.join_preparation_cancel_button.visible is True
     assert host.join_preparation_cancel_button.sensitive is True
     assert not host._join_attempts.matches(host.attempt.attempt_id)
-    assert any("synthetic failure" in error for error in host.errors)
+    assert any("(DZLL-E0501)" in error for error in host.errors)
+    assert not any("synthetic failure" in error for error in host.errors)
 
 
 class NoModBoundaryHarness(BoundaryHarness):

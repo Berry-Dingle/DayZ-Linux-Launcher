@@ -20,6 +20,7 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import GLib, Gtk
 
 from . import direct_connect as dc
+from . import error_codes
 from .dayz_rules import VERDICT_INCOMPLETE, VERDICT_NO_MOD_PAYLOAD, VERDICT_TRUNCATED, VERDICT_UNIDENTIFIED
 from .ui_row import attach_pointer_cursor
 
@@ -77,6 +78,16 @@ def mods_blocked_message(probe: dc.ServerProbe) -> str:
     if status == VERDICT_NO_MOD_PAYLOAD:
         return "The server did not send its mod list."
     return probe.detail or "The server's mod list could not be read."
+
+
+def mods_blocked_code(probe: dc.ServerProbe) -> str:
+    verdict = probe.verdict
+    status = verdict.status if verdict is not None else ""
+    if status == VERDICT_UNIDENTIFIED:
+        return error_codes.E0414
+    if status in (VERDICT_TRUNCATED, VERDICT_INCOMPLETE):
+        return error_codes.E0415
+    return error_codes.E0416
 
 
 class DirectConnectUI:
@@ -304,7 +315,12 @@ class DirectConnectUI:
         store = getattr(self._win, "custom_servers", None)
         writable = bool(store is not None and store.writable)
         if not writable:
-            notes.append("The saved server list could not be read, so it cannot be changed.")
+            notes.append(
+                error_codes.with_code_suffix(
+                    "The saved server list could not be read, so it cannot be changed.",
+                    error_codes.E0417,
+                )
+            )
         self._show(
             "remove", f"Remove {name}?",
             "Hiding keeps the server's details so Direct Connect can find it again "
@@ -377,9 +393,10 @@ class DirectConnectUI:
         )
         self.qport_entry.grab_focus()
 
-    def _show_error(self, title: str, message: str, retry) -> None:
+    def _show_error(self, title: str, message: str, retry, code: str) -> None:
+        error_codes.log_error(code, f"Direct Connect {self._ip}:{self._gport}: {message}")
         self._show(
-            "error", title, message,
+            "error", title, error_codes.with_code(message, code),
             [("TRY AGAIN", retry, True), ("CLOSE", self.close, False)],
         )
 
@@ -462,7 +479,7 @@ class DirectConnectUI:
             self._show_need_qport(f"{result.detail}. Enter the query port for {address}.")
         else:
             self._show_error("Could Not Reach Steam", result.detail or "The Steam lookup failed.",
-                             self._lookup_steam)
+                             self._lookup_steam, error_codes.E0410)
 
     def _on_check_qport(self) -> None:
         qport = dc.parse_query_port(self.qport_entry.get_text())
@@ -519,7 +536,7 @@ class DirectConnectUI:
             else:
                 self._show_error("Server Not Responding",
                                  f"{address} did not answer. It may be offline or restarting.",
-                                 self._on_lookup)
+                                 self._on_lookup, error_codes.E0411)
         elif probe.status == dc.PROBE_WRONG_SERVER:
             if manual:
                 self._show_need_qport(
@@ -528,7 +545,7 @@ class DirectConnectUI:
                 )
             else:
                 self._show_error("Server Mismatch", f"Steam's entry is out of date: {probe.detail}.",
-                                 self._on_lookup)
+                                 self._on_lookup, error_codes.E0412)
         elif probe.status == dc.PROBE_MODS_UNAVAILABLE:
             if probe.verdict is not None and probe.verdict.status == VERDICT_INCOMPLETE:
                 reason = "sent an incomplete mod list"
@@ -537,11 +554,15 @@ class DirectConnectUI:
             self._show_error("Mod List Unavailable",
                              f"{probe.name or address} {reason} after "
                              f"{dc.A2S_RULES_ATTEMPTS} tries. Try again in a moment.",
-                             lambda: self._probe_server(probe.qport, self._qport_source))
+                             lambda: self._probe_server(probe.qport, self._qport_source),
+                             error_codes.E0413)
         elif joinable_with_warning(probe):
             self._show_confirm(probe)
         elif probe.status == dc.PROBE_MODS_BLOCKED:
-            self._show("error", "Cannot Join This Server", mods_blocked_message(probe),
+            code = mods_blocked_code(probe)
+            error_codes.log_error(code, f"Direct Connect {probe.ip}:{probe.gport}: {mods_blocked_message(probe)}")
+            self._show("error", "Cannot Join This Server",
+                       error_codes.with_code(mods_blocked_message(probe), code),
                        [("CLOSE", self.close, True)], detail=probe.name or address)
         else:
             self._show_confirm(probe)

@@ -18,6 +18,7 @@ def test_notification_application_identity_is_set_before_app_runs(monkeypatch):
 
     monkeypatch.setattr(app_module.GLib, "set_application_name", lambda name: calls.append(name))
     monkeypatch.setattr(app_module, "DZLLApp", FakeApp)
+    monkeypatch.setattr(app_module.app_log, "setup_logging", lambda **_kwargs: None)
 
     with pytest.raises(SystemExit) as result:
         app_module.main()

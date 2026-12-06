@@ -39,6 +39,7 @@ from .config import (
     GITHUB_RELEASE_DOWNLOAD_PREFIX,
     RELEASE_SIGNING_FINGERPRINT,
 )
+from . import error_codes
 from .update_check import is_newer_release, parse_version
 
 UPDATES_DIR = os.path.join(CACHE_DIR, "updates")
@@ -101,6 +102,10 @@ TEST_FINGERPRINT_ENV = "DZLL_TEST_UPDATE_FINGERPRINT"
 
 class UpdateError(Exception):
     """A failure with a message fit to show in the update card."""
+
+    def __init__(self, message: str = "", code: str = error_codes.E0709):
+        super().__init__(message)
+        self.code = code
 
 
 class UpdateCancelled(Exception):
@@ -295,14 +300,14 @@ def select_assets(release: dict, target: InstallTarget) -> tuple[ReleaseAsset, R
             packages.append(asset)
     if not packages:
         if target.kind == KIND_RPM:
-            raise UpdateError(f"This release has no package for Fedora {target.fedora}.")
-        raise UpdateError("This release has no package for your system.")
+            raise UpdateError(f"This release has no package for Fedora {target.fedora}.", code=error_codes.E0702)
+        raise UpdateError("This release has no package for your system.", code=error_codes.E0702)
     if len(packages) > 1:
-        raise UpdateError("This release has more than one matching package.")
+        raise UpdateError("This release has more than one matching package.", code=error_codes.E0703)
     if sums is None:
-        raise UpdateError("This release has no checksum file.")
+        raise UpdateError("This release has no checksum file.", code=error_codes.E0703)
     if signature is None:
-        raise UpdateError("This release is not signed.")
+        raise UpdateError("This release is not signed.", code=error_codes.E0703)
     return packages[0], sums, signature
 
 
@@ -313,7 +318,7 @@ def select_assets(release: dict, target: InstallTarget) -> tuple[ReleaseAsset, R
 def _check_url(url: str) -> None:
     parts = urllib.parse.urlsplit(url)
     if parts.scheme != "https" or (parts.hostname or "").lower() not in ALLOWED_HOSTS:
-        raise UpdateError("The download was sent to an unexpected address.")
+        raise UpdateError("The download was sent to an unexpected address.", code=error_codes.E0704)
 
 
 class _GitHubOnlyRedirects(urllib.request.HTTPRedirectHandler):
@@ -339,7 +344,7 @@ def _stream(url: str, *, max_bytes: int, sink: Callable[[bytes], None],
         try:
             source = open(os.path.join(feed, os.path.basename(name)), "rb")
         except OSError as exc:
-            raise UpdateError(f"Test feed file missing: {name}") from exc
+            raise UpdateError(f"Test feed file missing: {name}", code=error_codes.E0703) from exc
     else:
         _check_url(url)
         req = urllib.request.Request(url, headers={"User-Agent": "DZLL"})
@@ -348,9 +353,9 @@ def _stream(url: str, *, max_bytes: int, sink: Callable[[bytes], None],
         except UpdateError:
             raise
         except urllib.error.HTTPError as exc:
-            raise UpdateError(f"The download failed (HTTP {exc.code}).") from exc
+            raise UpdateError(f"The download failed (HTTP {exc.code}).", code=error_codes.E0704) from exc
         except Exception as exc:
-            raise UpdateError("The download failed. Check your connection and try again.") from exc
+            raise UpdateError("The download failed. Check your connection and try again.", code=error_codes.E0704) from exc
         _check_url(source.geturl())
     total = 0
     try:
@@ -361,17 +366,17 @@ def _stream(url: str, *, max_bytes: int, sink: Callable[[bytes], None],
                 try:
                     chunk = source.read(_CHUNK)
                 except Exception as exc:
-                    raise UpdateError("The download was interrupted. Try again.") from exc
+                    raise UpdateError("The download was interrupted. Try again.", code=error_codes.E0704) from exc
                 if not chunk:
                     break
                 total += len(chunk)
                 if total > max_bytes:
-                    raise UpdateError("The download is larger than expected.")
+                    raise UpdateError("The download is larger than expected.", code=error_codes.E0704)
                 sink(chunk)
                 if progress is not None:
                     progress(total)
     except OSError as exc:
-        raise UpdateError("The download could not be saved.") from exc
+        raise UpdateError("The download could not be saved.", code=error_codes.E0705) from exc
     return total
 
 
@@ -389,9 +394,9 @@ def fetch_release(tag: str) -> dict:
         try:
             data = json.loads(buffer.decode("utf-8", "replace"))
         except ValueError as exc:
-            raise UpdateError("GitHub sent an unreadable release.") from exc
+            raise UpdateError("GitHub sent an unreadable release.", code=error_codes.E0703) from exc
     if not isinstance(data, dict) or str(data.get("tag_name") or "") != tag or data.get("draft"):
-        raise UpdateError("GitHub sent a different release than expected.")
+        raise UpdateError("GitHub sent a different release than expected.", code=error_codes.E0703)
     return data
 
 
@@ -435,10 +440,10 @@ def verify_signature(sums: bytes, signature: bytes, run: Callable = _run) -> Non
     keyring, fingerprint = _signing_key()
     fingerprint = fingerprint.replace(" ", "").upper()
     if not re.fullmatch(r"[0-9A-F]{40}", fingerprint) or not os.path.isfile(keyring):
-        raise UpdateError("This version of DZLL cannot check release signatures.")
+        raise UpdateError("This version of DZLL cannot check release signatures.", code=error_codes.E0706)
     gpgv = shutil.which("gpgv")
     if gpgv is None:
-        raise UpdateError("The release signature cannot be checked: gpgv is not installed.")
+        raise UpdateError("The release signature cannot be checked: gpgv is not installed.", code=error_codes.E0706)
     with tempfile.TemporaryDirectory(prefix="dzll-gpgv-") as home:
         os.chmod(home, 0o700)
         sums_path = os.path.join(home, CHECKSUMS_ASSET)
@@ -452,14 +457,14 @@ def verify_signature(sums: bytes, signature: bytes, run: Callable = _run) -> Non
         try:
             result = run(argv)
         except Exception as exc:
-            raise UpdateError("The release signature could not be checked.") from exc
+            raise UpdateError("The release signature could not be checked.", code=error_codes.E0706) from exc
     status = [line.split() for line in (result.stdout or "").splitlines()
               if line.startswith("[GNUPG:] ")]
     if any(len(fields) > 1 and fields[1] in ("REVKEYSIG", "BADSIG", "ERRSIG") for fields in status):
-        raise UpdateError("The release signature is not valid.")
+        raise UpdateError("The release signature is not valid.", code=error_codes.E0707)
     signed_by = {fields[-1].upper() for fields in status if len(fields) > 2 and fields[1] == "VALIDSIG"}
     if result.returncode != 0 or fingerprint not in signed_by:
-        raise UpdateError("The release signature is not valid.")
+        raise UpdateError("The release signature is not valid.", code=error_codes.E0707)
 
 
 def base_version(tag: str) -> str:
@@ -467,7 +472,7 @@ def base_version(tag: str) -> str:
 
     version = parse_version(tag)
     if version is None:
-        raise UpdateError("The release has an unreadable version.")
+        raise UpdateError("The release has an unreadable version.", code=error_codes.E0703)
     return f"{version[0]}.{version[1]}.{version[2]}"
 
 
@@ -491,14 +496,14 @@ def read_package_metadata(kind: str, path: str, run: Callable = _run) -> tuple[s
     try:
         result = run(argv)
     except Exception as exc:
-        raise UpdateError("The downloaded package could not be read.") from exc
+        raise UpdateError("The downloaded package could not be read.", code=error_codes.E0708) from exc
     if result.returncode != 0:
-        raise UpdateError("The downloaded package could not be read.")
+        raise UpdateError("The downloaded package could not be read.", code=error_codes.E0708)
     out = result.stdout or ""
     if kind == KIND_RPM:
         lines = [line.strip() for line in out.splitlines() if line.strip()]
         if len(lines) != 2:
-            raise UpdateError("The downloaded package could not be read.")
+            raise UpdateError("The downloaded package could not be read.", code=error_codes.E0708)
         return lines[0], lines[1]
     fields = {}
     for line in out.splitlines():
@@ -507,7 +512,7 @@ def read_package_metadata(kind: str, path: str, run: Callable = _run) -> tuple[s
             fields.setdefault(key.strip().lower(), value.strip())
     name_key, version_key = ("package", "version") if kind == KIND_DEB else ("name", "version")
     if not fields.get(name_key) or not fields.get(version_key):
-        raise UpdateError("The downloaded package could not be read.")
+        raise UpdateError("The downloaded package could not be read.", code=error_codes.E0708)
     return fields[name_key], fields[version_key]
 
 
@@ -529,19 +534,19 @@ def verify_package(path: str, *, kind: str, tag: str, asset: ReleaseAsset,
     """
 
     if os.path.islink(path) or not os.path.isfile(path):
-        raise UpdateError("The downloaded package is missing.")
+        raise UpdateError("The downloaded package is missing.", code=error_codes.E0708)
     if os.path.getsize(path) != asset.size:
-        raise UpdateError("The downloaded package has the wrong size.")
+        raise UpdateError("The downloaded package has the wrong size.", code=error_codes.E0708)
     actual = _sha256_file(path)
     if not listed_sha256 or actual != listed_sha256:
-        raise UpdateError("The downloaded package does not match the release checksum.")
+        raise UpdateError("The downloaded package does not match the release checksum.", code=error_codes.E0708)
     if not asset.digest or actual != asset.digest:
-        raise UpdateError("The downloaded package does not match GitHub's checksum.")
+        raise UpdateError("The downloaded package does not match GitHub's checksum.", code=error_codes.E0708)
     name, version = read_package_metadata(kind, path, run)
     if name != PACKAGE_NAMES[kind]:
-        raise UpdateError("The downloaded package is not DZLL.")
+        raise UpdateError("The downloaded package is not DZLL.", code=error_codes.E0708)
     if _package_base_version(version) != base_version(tag):
-        raise UpdateError("The downloaded package has the wrong version.")
+        raise UpdateError("The downloaded package has the wrong version.", code=error_codes.E0708)
     return actual
 
 
@@ -562,7 +567,7 @@ def _remove(path: str) -> None:
 def _ensure_private_dir(path: str) -> None:
     os.makedirs(path, mode=0o700, exist_ok=True)
     if os.path.islink(path) or not os.path.isdir(path):
-        raise UpdateError("The update folder could not be created.")
+        raise UpdateError("The update folder could not be created.", code=error_codes.E0705)
     os.chmod(path, 0o700)
 
 
@@ -631,13 +636,13 @@ def prepare_update(
     """
 
     if not is_newer_release(tag):
-        raise UpdateError("This version is not newer than the one you have.")
+        raise UpdateError("This version is not newer than the one you have.", code=error_codes.E0703)
     release = fetch_release(tag)
     asset, sums_asset, signature_asset = select_assets(release, target)
     if asset.size <= 0 or asset.size > MAX_PACKAGE_BYTES:
-        raise UpdateError("The package is larger than expected.")
+        raise UpdateError("The package is larger than expected.", code=error_codes.E0703)
     if not asset.digest:
-        raise UpdateError("GitHub did not report a checksum for the package.")
+        raise UpdateError("GitHub did not report a checksum for the package.", code=error_codes.E0703)
 
     sums = bytearray()
     _stream(sums_asset.url, max_bytes=MAX_CHECKSUMS_BYTES, sink=sums.extend, cancel=cancel, progress=None)
@@ -648,7 +653,7 @@ def prepare_update(
     verify_signature(bytes(sums), bytes(signature))
     listed = checksum_for(sums.decode("utf-8", "replace"), asset.name)
     if not listed:
-        raise UpdateError("The release checksum file does not list the package.")
+        raise UpdateError("The release checksum file does not list the package.", code=error_codes.E0703)
 
     _ensure_private_dir(UPDATES_DIR)
     cleanup_update_cache(keep_tag=tag)
@@ -681,7 +686,7 @@ def prepare_update(
             handle.flush()
             os.fsync(handle.fileno())
         if written != asset.size:
-            raise UpdateError("The download was incomplete. Try again.")
+            raise UpdateError("The download was incomplete. Try again.", code=error_codes.E0704)
         os.replace(part_path, final_path)
     except BaseException:
         _remove(part_path)

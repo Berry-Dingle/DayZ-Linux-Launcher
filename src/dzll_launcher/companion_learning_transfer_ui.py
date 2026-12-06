@@ -28,6 +28,7 @@ from .companion_learning_transfer import (
     write_export_file,
 )
 from .config import CFG_DIR
+from . import error_codes
 
 
 DELETE_ALL_TOOLTIP = "Permanently delete all restart-learning data."
@@ -47,6 +48,8 @@ DANGER_ACTION_CSS = "companion-learning-danger-action"
 
 
 logger = logging.getLogger(__name__)
+
+EXPORT_FAILED_TEXT = "The learning data could not be exported. Nothing was changed."
 
 
 class CompanionLearningTransferController:
@@ -122,7 +125,10 @@ class CompanionLearningTransferController:
             try:
                 snapshot = runtime.export_authoritative_schema4_snapshot()
             except Exception as exc:
-                self._show_message("Export failed", str(exc), error=True)
+                self._show_message(
+                    "Export failed", EXPORT_FAILED_TEXT, error=True,
+                    code=error_codes.E0620, detail=str(exc),
+                )
                 return
             self._present_export_dialog(snapshot)
             return
@@ -137,7 +143,8 @@ class CompanionLearningTransferController:
                 return
             if error is not None or snapshot is None:
                 self._show_message(
-                    "Export failed", str(error or "Unknown export error."), error=True
+                    "Export failed", EXPORT_FAILED_TEXT, error=True,
+                    code=error_codes.E0620, detail=str(error or "unknown export error"),
                 )
                 return
             self._present_export_dialog(snapshot)
@@ -146,7 +153,10 @@ class CompanionLearningTransferController:
             request(ready)
         except Exception as exc:
             self._set_busy(False)
-            self._show_message("Export failed", str(exc), error=True)
+            self._show_message(
+                "Export failed", EXPORT_FAILED_TEXT, error=True,
+                code=error_codes.E0620, detail=str(exc),
+            )
 
     def _present_export_dialog(self, snapshot) -> None:
         dialog = Gtk.FileChooserNative.new(
@@ -167,7 +177,11 @@ class CompanionLearningTransferController:
             selected = chooser.get_file()
             path = selected.get_path() if selected else None
             if not path:
-                self._show_message("Export failed", "The selected destination is not a local file.", error=True)
+                self._show_message(
+                    "Export failed",
+                    "The selected destination is not a local file. Choose a folder on this computer.",
+                    error=True, code=error_codes.E0621,
+                )
                 return
             if self._busy:
                 return
@@ -179,7 +193,12 @@ class CompanionLearningTransferController:
                 if bool(getattr(self._win, "_shutdown_cleanup_done", False)):
                     return
                 if error is not None:
-                    self._show_message("Export failed", str(error), error=True)
+                    self._show_message(
+                        "Export failed",
+                        "The export file could not be written. Check that the folder "
+                        "is writable and has free space, then try again.",
+                        error=True, code=error_codes.E0620, detail=str(error),
+                    )
                     return
                 body = (
                     "Exported a database containing "
@@ -259,7 +278,10 @@ class CompanionLearningTransferController:
             logger.exception("SC learning import chooser creation/display failed")
             self._import_chooser = None
             self._set_busy(False)
-            self._show_message("Database replacement failed", f"Could not open the file chooser: {exc}", error=True)
+            self._show_message(
+                "Database replacement failed", "The file chooser could not be opened.",
+                error=True, code=error_codes.E0634, detail=str(exc),
+            )
 
     def _on_import_chooser_response(self, chooser, response) -> None:
         try:
@@ -282,7 +304,10 @@ class CompanionLearningTransferController:
         except Exception as exc:
             logger.exception("SC learning import chooser response failed")
             self._set_busy(False)
-            self._show_message("Database replacement failed", str(exc), error=True)
+            self._show_message(
+                "Database replacement failed", "The selected file could not be opened.",
+                error=True, code=error_codes.E0634, detail=str(exc),
+            )
 
     def cancel_pending(self, *_args) -> None:
         if self._busy:
@@ -299,7 +324,11 @@ class CompanionLearningTransferController:
                 )
             except Exception as exc:
                 logger.exception("SC learning pending-import cancellation failed")
-                self._show_message("Cancellation failed", str(exc), error=True)
+                self._show_message(
+                    "Cancellation failed",
+                    "The pending replacement could not be cancelled. Try again, or restart DZLL.",
+                    error=True, code=error_codes.E0635, detail=str(exc),
+                )
 
         self._show_feedback(
             "Cancel pending learning database replacement?",
@@ -341,7 +370,10 @@ class CompanionLearningTransferController:
             logger.exception("SC learning import validation submission failed")
             self._validation_future = None
             self._set_busy(False)
-            self._show_message("Database replacement failed", str(exc), error=True)
+            self._show_message(
+                "Database replacement failed", "The selected file could not be checked.",
+                error=True, code=error_codes.E0634, detail=str(exc),
+            )
 
     def _validation_worker_done(self, generation: int, future) -> None:
         try:
@@ -383,7 +415,10 @@ class CompanionLearningTransferController:
         self._validation_future = None
         self._set_busy(False)
         if error or validated is None:
-            self._show_message("Selected database validation failed", error or "Unknown validation error.", error=True)
+            self._show_message(
+                "Selected database validation failed", error or "Unknown validation error.",
+                error=True, code=error_codes.E0631,
+            )
             return False
         try:
             self._show_import_warning(validated)
@@ -391,8 +426,8 @@ class CompanionLearningTransferController:
             logger.exception("SC learning import confirmation presentation failed")
             self._show_message(
                 "Database replacement confirmation failed",
-                f"The file was valid, but the confirmation could not be displayed: {exc}",
-                error=True,
+                "The file was valid, but the confirmation could not be displayed.",
+                error=True, code=error_codes.E0633, detail=str(exc),
             )
         return False
 
@@ -461,7 +496,11 @@ class CompanionLearningTransferController:
             return
         if error is not None:
             logger.error("SC learning import staging failed: %s", error)
-            self._show_message("Database replacement staging failed", str(error), error=True)
+            self._show_message(
+                "Database replacement staging failed",
+                "The replacement could not be prepared. Try again.",
+                error=True, code=error_codes.E0632, detail=str(error),
+            )
             return
         self.refresh_pending_state()
         if restart_now:
@@ -578,7 +617,11 @@ class CompanionLearningTransferController:
             return
         if error is not None:
             logger.error("SC learning deletion staging failed: %s", error)
-            self._show_message("Learning data deletion failed", str(error), error=True)
+            self._show_message(
+                "Learning data deletion failed",
+                "The deletion could not be prepared, so no learning data was deleted. Try again.",
+                error=True, code=error_codes.E0640, detail=str(error),
+            )
             return
         # D5: after the restart Server Companion shows no monitored server.
         # The panel's Clear path ends monitoring and forgets the last server.
@@ -624,7 +667,12 @@ class CompanionLearningTransferController:
         value.add_pattern("*.json")
         return value
 
-    def _show_message(self, title: str, body: str, *, error: bool = False) -> None:
+    def _show_message(
+        self, title: str, body: str, *, error: bool = False, code: str = "", detail: str = ""
+    ) -> None:
+        if code:
+            error_codes.log_error(code, f"{title}: {detail or body}")
+            body = error_codes.with_code(body, code)
         try:
             self._show_feedback(
                 title,
@@ -765,8 +813,8 @@ class CompanionLearningTransferController:
             logger.exception("SC learning import feedback action failed: %s", label)
             self._show_message(
                 "Database replacement action failed",
-                f"{label} could not be completed: {exc}",
-                error=True,
+                f"{label} could not be completed.",
+                error=True, code=error_codes.E0634, detail=str(exc),
             )
 
     def _hide_feedback(self, *_args) -> None:

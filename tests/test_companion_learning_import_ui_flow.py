@@ -202,7 +202,9 @@ def test_chooser_callback_exception_becomes_visible_error(tmp_path):
     )
     assert not value._busy
     assert errors[-1][0] == "Database replacement failed"
-    assert "Gio path extraction exploded" in errors[-1][1]
+    assert "Gio path extraction exploded" not in errors[-1][1]
+    assert errors[-1][2]["code"] == "DZLL-E0634"
+    assert "Gio path extraction exploded" in errors[-1][2]["detail"]
 
 
 def test_confirmation_exception_becomes_visible_error(tmp_path):
@@ -213,7 +215,8 @@ def test_confirmation_exception_becomes_visible_error(tmp_path):
     value._generation = 2
     value._validation_complete(2, validated(), None)
     assert errors[-1][0] == "Database replacement confirmation failed"
-    assert "overlay failed" in errors[-1][1]
+    assert errors[-1][2]["code"] == "DZLL-E0633"
+    assert "overlay failed" in errors[-1][2]["detail"]
 
 
 def test_feedback_exception_falls_back_to_visible_settings_status(tmp_path):
@@ -264,8 +267,13 @@ def test_restart_later_staging_failure_remains_visible(tmp_path, monkeypatch):
     )
     value._show_message = lambda *args, **kwargs: messages.append((args, kwargs))
     value._stage_after_approval(validated(), restart_now=False)
-    assert messages[0][0] == ("Database replacement staging failed", "disk full")
+    assert messages[0][0] == (
+        "Database replacement staging failed",
+        "The replacement could not be prepared. Try again.",
+    )
     assert messages[0][1]["error"] is True
+    assert messages[0][1]["code"] == "DZLL-E0632"
+    assert messages[0][1]["detail"] == "disk full"
 
 
 def test_warning_overlay_is_attached_and_revealed_on_main_owner(tmp_path, monkeypatch):

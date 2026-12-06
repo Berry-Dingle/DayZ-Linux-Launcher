@@ -140,7 +140,8 @@ def test_staging_failure_shows_error_without_clearing_or_restarting(tmp_path, mo
     value.choose_delete_all()
     action(shown, "Delete and Restart")[1]()
     assert shown[-1][0] == "Learning data deletion failed"
-    assert "read-only" in shown[-1][1]
+    assert "no learning data was deleted" in shown[-1][1]
+    assert "Error code: DZLL-E0640" in shown[-1][1]
     assert "clear" not in log and app.restarts == 0
     assert not value._busy
 

@@ -258,6 +258,7 @@ def test_main_installs_after_shutdown_and_before_relaunch(monkeypatch):
         raise SystemExit(0)
 
     monkeypatch.setattr(app_module, "DZLLApp", FakeApp)
+    monkeypatch.setattr(app_module.app_log, "setup_logging", lambda **_kwargs: None)
     monkeypatch.setattr(app_module.GLib, "set_application_name", lambda _name: None)
     monkeypatch.setattr(app_module.update_install, "install_pending_update",
                         lambda p: events.append(("install", p)))
@@ -281,6 +282,7 @@ def test_main_plain_restart_installs_nothing(monkeypatch):
         raise SystemExit(0)
 
     monkeypatch.setattr(app_module, "DZLLApp", FakeApp)
+    monkeypatch.setattr(app_module.app_log, "setup_logging", lambda **_kwargs: None)
     monkeypatch.setattr(app_module.GLib, "set_application_name", lambda _name: None)
     monkeypatch.setattr(app_module.update_install, "install_pending_update",
                         lambda p: events.append(p))

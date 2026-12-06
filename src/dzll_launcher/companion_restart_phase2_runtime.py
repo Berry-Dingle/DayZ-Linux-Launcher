@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Callable, Iterable
 
 from . import companion_restart_phase2_detection as detection_module
+from . import error_codes
 from .companion_restart_phase2_authority import RegimeState
 from .companion_restart_phase2_consumers import (
     CONSUMER_ADAPTER_VERSION,
@@ -253,6 +254,9 @@ class RuntimeNotice:
     title: str
     body: str
     backup_path: str | None = None
+    # Presentation only (``error_codes``); never persisted.
+    code: str = ""
+    detail: str = ""
 
 
 @dataclass(frozen=True)
@@ -724,9 +728,10 @@ class Phase2RestartRuntime:
                         "New restart-learning changes cannot be saved or retained "
                         "after this launch. "
                     )
-                    + "Existing learning files were not reset or deleted. "
-                    f"Technical error: {detail}"
+                    + "Existing learning files were not reset or deleted."
                 ),
+                code=error_codes.E0601 if retryable else error_codes.E0602,
+                detail=detail,
             )
         if result.reset_performed:
             return RuntimeNotice(
@@ -750,6 +755,7 @@ class Phase2RestartRuntime:
                     "file was preserved for diagnosis and fresh learning was started."
                 ),
                 backup_path=str(result.backup_path) if result.backup_path else None,
+                code=error_codes.E0608,
             )
         if not result.persistence_enabled:
             return RuntimeNotice(
@@ -761,6 +767,8 @@ class Phase2RestartRuntime:
                     "this launch. Existing learning files were not used or deleted."
                 ),
                 backup_path=str(result.backup_path) if result.backup_path else None,
+                code=error_codes.E0603,
+                detail=str(self.persistence_error or ""),
             )
         return None
 

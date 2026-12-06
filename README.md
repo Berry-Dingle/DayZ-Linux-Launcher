@@ -247,6 +247,17 @@ To join a server that isn't in the server list, click the **Direct Connect** ico
 
 ## 🧪 Troubleshooting
 
+### 🔎 Error codes and the log file
+
+When something fails, DZLL shows an error code such as `DZLL-E0401`. Look it
+up in [docs/ERROR_CODES.md](docs/ERROR_CODES.md) to see what it means and
+what to try.
+
+DZLL writes a log to `~/.local/state/dzll/dzll.log` (it keeps up to three
+files of about 1 MB each). Your home folder appears in it as `~`, so your user
+name is not included; the addresses of servers you used are. When you report
+a problem, include the error code, your DZLL version and the log file.
+
 ### ❌ Mods not loading / kicked from server
 
 Likely causes:
@@ -312,7 +323,7 @@ DZLL Reset button:
 To fully wipe DZLL state manually:
 
 ```bash
-rm -rf ~/.config/dzll ~/.cache/dzll ~/.local/share/dzll
+rm -rf ~/.config/dzll ~/.cache/dzll ~/.local/share/dzll ~/.local/state/dzll
 ```
 
 ---

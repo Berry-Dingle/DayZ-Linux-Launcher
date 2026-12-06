@@ -9,10 +9,10 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import GLib, Gtk
 
-from .config import APP_ID
+from .config import APP_ID, APP_VERSION
 from .window import DZLLWindow
 from .startup_perf import log_startup_phase
-from . import update_install
+from . import app_log, error_codes, update_install
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +31,21 @@ def _report_startup_exception(message: str, exc: BaseException) -> None:
         print(f"{message}: {type(exc).__name__}: {exc}", file=sys.stderr)
     except Exception:
         pass
+
+
+def _startup_failure_text() -> str:
+    log_path = app_log.display_path()
+    if log_path:
+        where = (
+            f"Technical details were written to {log_path}. "
+            "Please include that file when you report this."
+        )
+    else:
+        where = (
+            "Start DZLL from a terminal (dzll_launcher) to see the technical "
+            "details, and include them when you report this."
+        )
+    return error_codes.with_code(f"DZLL could not start.\n\n{where}", error_codes.E0101)
 
 
 class DZLLApp(Gtk.Application):
@@ -144,7 +159,9 @@ class DZLLApp(Gtk.Application):
     def _handle_window_startup_failure(self, existing_windows, exc: Exception) -> None:
         self.window = None
         self._startup_failed = True
-        _report_startup_exception("DZLL window construction failed", exc)
+        _report_startup_exception(
+            f"[{error_codes.E0101}] DZLL window construction failed", exc
+        )
         for window in tuple(self.get_windows()):
             if self._window_was_present(window, existing_windows):
                 continue
@@ -171,12 +188,8 @@ class DZLLApp(Gtk.Application):
             box.set_margin_bottom(24)
             box.set_margin_start(24)
             box.set_margin_end(24)
-            message = Gtk.Label(
-                label=(
-                    "DZLL could not start.\n\n"
-                    "Technical details were written to the application log."
-                )
-            )
+            message = Gtk.Label(label=_startup_failure_text())
+            message.set_selectable(True)
             message.set_wrap(True)
             message.set_xalign(0.0)
             button = Gtk.Button(label="Close")
@@ -233,6 +246,13 @@ class DZLLApp(Gtk.Application):
 
 
 def main():
+    app_log.setup_logging(
+        version=APP_VERSION,
+        extra=(
+            f"Python {sys.version.split()[0]}, GTK "
+            f"{Gtk.get_major_version()}.{Gtk.get_minor_version()}.{Gtk.get_micro_version()}"
+        ),
+    )
     GLib.set_application_name("DayZ Linux Launcher")
     app = DZLLApp()
     original_argv = list(sys.argv)

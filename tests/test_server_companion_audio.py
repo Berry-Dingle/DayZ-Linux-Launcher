@@ -135,7 +135,7 @@ def test_missing_selected_file_falls_back_to_female_voice(env):
 def test_missing_files_report_failure_without_launching(env):
     env["missing"] = {"MaleVoice2_Online.mp3", "FemaleVoice1_Online.mp3"}
 
-    assert play(sound="male2")[0] == (False, "Alert audio file missing")
+    assert play(sound="male2")[0] == (False, audio.ALERT_FILE_MISSING_TEXT)
     assert env["launched"] == []
 
 
@@ -144,7 +144,7 @@ def test_no_player_reports_install_hint(env):
 
     result, debug = play()
 
-    assert result == (False, "Alert audio unavailable: install FFmpeg / ffplay")
+    assert result == (False, audio.NO_PLAYER_TEXT)
     assert debug[-1] == "audio unavailable: no ffplay or mpg123 found"
 
 
@@ -153,7 +153,7 @@ def test_launch_failure_is_contained(env):
 
     result, debug = play()
 
-    assert result == (False, "Alert audio unavailable: install FFmpeg / ffplay")
+    assert result == (False, audio.NO_PLAYER_TEXT)
     assert debug[-1] == "audio process launch failed: OSError('boom')"
 
 

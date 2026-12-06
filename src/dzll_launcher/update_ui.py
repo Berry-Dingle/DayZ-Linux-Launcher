@@ -11,7 +11,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import GLib, Gtk, Gio, Pango
 
-from . import update_install, update_package
+from . import app_log, error_codes, update_install, update_package
 from .config import APP_VERSION
 from .config import RELEASES_URL
 from .update_check import is_newer_release
@@ -289,10 +289,18 @@ class UpdateUI:
             except update_package.UpdateCancelled:
                 return
             except update_package.UpdateError as exc:
-                post(self._on_failed, str(exc))
+                code = getattr(exc, "code", error_codes.E0709)
+                error_codes.log_error(code, f"update {tag}: {exc}")
+                post(self._on_failed, error_codes.with_code(str(exc), code))
                 return
-            except Exception:
-                post(self._on_failed, "The update could not be downloaded.")
+            except Exception as exc:
+                error_codes.log_error(error_codes.E0709, f"update {tag}", exc=exc)
+                post(
+                    self._on_failed,
+                    error_codes.with_code(
+                        "The update could not be downloaded.", error_codes.E0709
+                    ),
+                )
                 return
             post(self._on_ready, *ready)
 
@@ -521,24 +529,37 @@ class UpdateUI:
                 retry,
             )
         elif status == update_install.FILE_CHANGED:
+            error_codes.log_error(error_codes.E0710, f"update {tag}")
             self._show_state(
                 "result",
                 "Update Not Installed",
-                "The downloaded update changed before it could be installed, so it was not used.",
+                error_codes.with_code(
+                    "The downloaded update changed before it could be installed, so it was not used.",
+                    error_codes.E0710,
+                ),
                 retry,
             )
         elif status in (update_install.NO_AGENT, update_install.NOT_AUTHORIZED, update_install.NO_PKEXEC):
+            error_codes.log_error(error_codes.E0711, f"update {tag}: install status {status!r}")
             self._show_manual(
                 "Update Not Installed",
-                "Your system could not approve the install.\n"
-                "Install it by running this command in a terminal:",
+                error_codes.with_code_suffix(
+                    "Your system could not approve the install.", error_codes.E0711
+                )
+                + "\nInstall it by running this command in a terminal:",
                 command,
             )
         else:
-            details = f"\nDetails: {log}" if log else ""
+            error_codes.log_error(
+                error_codes.E0712, f"update {tag}: install status {status!r}, log {log or 'none'}"
+            )
+            details = f"\nDetails: {app_log.redact_paths(log)}" if log else ""
             self._show_manual(
                 "Update Failed",
-                f"The package manager reported an error.{details}\n"
+                error_codes.with_code_suffix(
+                    "The package manager reported an error.", error_codes.E0712
+                )
+                + f"{details}\n"
                 "You can install it by running this command in a terminal:",
                 command,
             )

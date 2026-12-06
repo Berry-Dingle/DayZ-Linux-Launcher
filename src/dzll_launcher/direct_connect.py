@@ -15,6 +15,7 @@ already ignores datagrams from any address other than the queried one.
 from __future__ import annotations
 
 import json
+import logging
 import time
 import urllib.error
 import urllib.parse
@@ -30,6 +31,8 @@ from .dayz_rules import (
 )
 from .db import DB_USER_AGENT
 from .server_endpoint import ServerEndpointValidationError, normalize_server_endpoint
+
+logger = logging.getLogger(__name__)
 
 DAYZ_APPID = 221100
 STEAM_SERVERS_AT_ADDRESS_URL = "https://api.steampowered.com/ISteamApps/GetServersAtAddress/v1/"
@@ -127,7 +130,11 @@ def lookup_query_port(ip: str, gport: int, *, timeout: float = STEAM_LOOKUP_TIME
     try:
         payload = (fetch or _default_fetch)(url, timeout)
     except (urllib.error.URLError, OSError, ValueError) as exc:
-        return QueryPortLookup(LOOKUP_UNREACHABLE, detail=f"Could not reach Steam: {exc}")
+        logger.warning("Direct Connect Steam lookup failed for %s: %s", ip, exc)
+        return QueryPortLookup(
+            LOOKUP_UNREACHABLE,
+            detail="Could not reach Steam. Check your internet connection and try again.",
+        )
     if len(payload) > _MAX_STEAM_RESPONSE_BYTES:
         return QueryPortLookup(LOOKUP_UNREACHABLE, detail="Steam's answer was too large")
     return query_port_from_steam_response(payload, ip, gport)

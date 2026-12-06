@@ -286,9 +286,10 @@ def test_fresh_join_after_timeout_gets_fresh_cancel_state():
 def test_immediate_launch_submission_error_remains_visible():
     harness = LifecycleHarness()
     attempt_id = harness.attempt.attempt_id
-    harness._show_join_launch_error(attempt_id, "Synthetic Popen failure")
+    harness._show_join_launch_error(attempt_id, "Synthetic Popen failure", "popen")
     assert harness.errors == [
-        "DZLL could not submit the launch request to Steam. Synthetic Popen failure"
+        "DZLL could not submit the launch request to Steam. Make sure Steam is "
+        "running, then press Join again. (DZLL-E0501)"
     ]
     assert harness.join_preparation_cancel_button.label == "Close"
     assert harness.join_preparation_cancel_button.visible is True
@@ -470,7 +471,8 @@ def test_existing_initial_timeout_remains_120_seconds(monkeypatch, skip_launcher
 
     assert clock.wall == 120.0
     assert harness.errors == [
-        "DZLL could not detect the expected DayZ process before the launch wait timed out."
+        "DZLL did not see DayZ start within 2 minutes. Check Steam for a prompt or an "
+        "error, then try again. (DZLL-E0504)"
     ]
     assert harness.cleanup_reasons == ["watcher terminal failure"]
     assert harness._join_attempts.active is None
@@ -494,7 +496,8 @@ def test_initial_timeout_uses_monotonic_time_when_wall_clock_jumps(
     assert clock.sleeps == 120
     assert harness.cleanup_reasons == ["watcher terminal failure"]
     assert harness.errors == [
-        "DZLL could not detect the expected DayZ process before the launch wait timed out."
+        "DZLL did not see DayZ start within 2 minutes. Check Steam for a prompt or an "
+        "error, then try again. (DZLL-E0504)"
     ]
 
 

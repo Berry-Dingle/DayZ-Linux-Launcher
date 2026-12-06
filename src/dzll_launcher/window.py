@@ -237,7 +237,7 @@ from .steam_global_players import SteamGlobalPlayersPoller
 from .update_check import manual_update_check, startup_update_info
 from . import update_package as update_package_module
 from . import update_install as update_install_module
-from . import server_companion_audio, server_companion_state
+from . import error_codes, server_companion_audio, server_companion_state
 from .local_connectivity import (
     IncidentVerdict,
     ServerCompanionConnectivityGuard,
@@ -1099,6 +1099,8 @@ class DZLLWindow(Gtk.ApplicationWindow):
 
         self.empty_label = Gtk.Label(label="No Servers Found.")
         self.empty_label.set_xalign(0.0)
+        self.empty_label.set_wrap(True)
+        self.empty_label.set_selectable(True)
         self.empty_label.set_margin_start(12)
         self.empty_label.set_margin_top(10)
         self.empty_label.set_margin_bottom(10)
@@ -5475,6 +5477,11 @@ class DZLLWindow(Gtk.ApplicationWindow):
             deletion = getattr(self, "_companion_deletion_startup_result", None)
             if deletion is None or not deletion.notice_title:
                 return None
+            deletion_code = {
+                "failed": error_codes.E0641,
+                "pending_invalid": error_codes.E0641,
+                "conflict": error_codes.E0642,
+            }.get(str(deletion.status), "")
             return RuntimeNotice(
                 kind=(
                     "learning_data_deleted"
@@ -5483,7 +5490,15 @@ class DZLLWindow(Gtk.ApplicationWindow):
                 ),
                 title=deletion.notice_title,
                 body=deletion.notice_body or "",
+                code=deletion_code,
+                detail=str(getattr(deletion, "error", "") or ""),
             )
+        import_code = {
+            "pending_invalid": error_codes.E0636,
+            "apply_failed": error_codes.E0636,
+            "rolled_back": error_codes.E0637,
+            "rollback_failed": error_codes.E0638,
+        }.get(str(result.status), "")
         return RuntimeNotice(
             kind=(
                 "corrupt_state_recovered"
@@ -5493,6 +5508,8 @@ class DZLLWindow(Gtk.ApplicationWindow):
             title=result.notice_title,
             body=result.notice_body or "",
             backup_path=str(result.backup_path) if result.backup_path else None,
+            code=import_code,
+            detail=str(getattr(result, "error", "") or ""),
         )
 
     def update_install_blocker(self) -> str:
@@ -5846,7 +5863,12 @@ class DZLLWindow(Gtk.ApplicationWindow):
                 self._update_info = None
                 set_status("You have the latest version")
             else:
-                set_status("Could not check for updates")
+                error_codes.log_error(error_codes.E0701, f"manual update check returned {state!r}")
+                set_status(
+                    error_codes.with_code_suffix(
+                        "Could not check for updates", error_codes.E0701
+                    )
+                )
             return False
 
         def worker():
@@ -5981,7 +6003,15 @@ class DZLLWindow(Gtk.ApplicationWindow):
             self._server_companion_rows_loaded = False
             msg = "No Servers Found."
             if not fetched_ok:
-                msg = "No Servers Found (DB Fetch Failed And No Usable Local DB)."
+                msg = error_codes.with_code_suffix(
+                    "No servers found. DZLL could not download the server list and "
+                    "has no saved copy. Check your internet connection, then press "
+                    "Refresh.",
+                    error_codes.E0401,
+                )
+                error_codes.log_error(
+                    error_codes.E0401, "server database download failed and no usable local copy"
+                )
             self.empty_label.set_text(msg)
             self.empty_label.set_visible(True)
             self._complete_startup_presentation()
@@ -6598,7 +6628,14 @@ class DZLLWindow(Gtk.ApplicationWindow):
         self._suggestion_sweep_fallback_ready = True
         self._server_companion_rows_loaded = False
         try:
-            self.empty_label.set_text("No Servers Found (Startup List Build Failed).")
+            error_codes.log_error(error_codes.E0404, "startup server list build failed")
+            self.empty_label.set_text(
+                error_codes.with_code_suffix(
+                    "No servers found. DZLL could not build the server list. "
+                    "Restart DZLL, and report this if it happens again.",
+                    error_codes.E0404,
+                )
+            )
             self.empty_label.set_visible(True)
             self._complete_startup_presentation()
         except Exception:
@@ -9997,14 +10034,22 @@ class DZLLWindow(Gtk.ApplicationWindow):
             return False
         return self._cleanup_join_attempt(active.attempt_id, reason)
 
-    def _show_join_launch_error(self, attempt_id: int, reason: str) -> None:
+    def _show_join_launch_error(self, attempt_id: int, reason: str, error_kind: str = "") -> None:
         message = "DZLL could not submit the launch request to Steam."
         detail = str(reason or "Unknown launch-command error.").strip()
-        logger.error("%s %s", message, detail)
+        if str(error_kind or "") == "popen":
+            code = error_codes.E0501
+            guidance = "Make sure Steam is running, then press Join again."
+        else:
+            code = error_codes.E0502
+            guidance = "Press Join again, and report this if it happens again."
+        error_codes.log_error(code, f"launch {error_kind or 'unknown'} failure: {detail}")
         self._join_log(attempt_id, "launch-command exception", reason=detail)
         try:
             self._show_join_progress_overlay(message)
-            self._steam_ugc_render_status(f"{message} {detail}", error=True)
+            self._steam_ugc_render_status(
+                error_codes.with_code_suffix(f"{message} {guidance}", code), error=True
+            )
             self._mod_download_backend_active = ""
             self.join_preparation_cancel_button.set_label("Close")
             self.join_preparation_cancel_button.set_sensitive(True)
@@ -10165,7 +10210,7 @@ class DZLLWindow(Gtk.ApplicationWindow):
                     )
                 return result
             if attempt_id:
-                self._show_join_launch_error(attempt_id, result.error)
+                self._show_join_launch_error(attempt_id, result.error, result.error_kind)
                 self._cleanup_join_attempt(attempt_id, f"launch {result.error_kind or 'construction'} failure")
             return result
         if attempt_id:
@@ -10439,9 +10484,14 @@ class DZLLWindow(Gtk.ApplicationWindow):
         except Exception:
             if attempt_id:
                 logger.exception("Could not start the DayZ launch process watcher")
+                error_codes.log_error(error_codes.E0503, "watcher thread did not start")
                 self._join_popup_watcher_failure(
                     attempt_id,
-                    "DZLL could not start the DayZ launch process watcher.",
+                    error_codes.with_code_suffix(
+                        "DZLL could not start watching for DayZ. DayZ may still start, "
+                        "but Server Companion and Discord status won't follow it.",
+                        error_codes.E0503,
+                    ),
                 )
 
     def _watch_dayz_session_until_exit(self, attempt_id: int = 0) -> None:
@@ -10605,10 +10655,17 @@ class DZLLWindow(Gtk.ApplicationWindow):
                         pass
                     if attempt_id:
                         self._join_log(attempt_id, "watcher timeout", timeout_seconds=120)
+                        error_codes.log_error(
+                            error_codes.E0504, "no DayZ process within 120 s of launch"
+                        )
                         self._join_watcher_ui_call(
                             self._join_popup_watcher_failure,
                             attempt_id,
-                            "DZLL could not detect the expected DayZ process before the launch wait timed out.",
+                            error_codes.with_code_suffix(
+                                "DZLL did not see DayZ start within 2 minutes. Check Steam "
+                                "for a prompt or an error, then try again.",
+                                error_codes.E0504,
+                            ),
                         )
                     return
 

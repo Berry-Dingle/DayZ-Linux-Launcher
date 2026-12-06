@@ -5,6 +5,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, Gtk, Pango
 
+from . import error_codes
 from .companion_restart_phase2_runtime import RuntimeNotice
 from .ui_row import attach_pointer_cursor
 
@@ -126,7 +127,14 @@ class RestartLearningNoticeUI:
             elif kind in {"initialization_failed", "persistence_write_failed"}:
                 self.card.add_css_class("restart-notice-error")
         self.title_label.set_text(notice.title)
-        self.body_label.set_text(notice.body)
+        body = notice.body
+        code = str(getattr(notice, "code", "") or "")
+        if code:
+            error_codes.log_error(
+                code, str(getattr(notice, "detail", "") or notice.title)
+            )
+            body = error_codes.with_code(body, code)
+        self.body_label.set_text(body)
         path = str(notice.backup_path or "")
         self.path_label.set_text(path)
         self.path_label.set_visible(bool(path))

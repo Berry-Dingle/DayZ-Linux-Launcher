@@ -13,6 +13,7 @@ from .server_companion_audio import (
     SERVER_COMPANION_ALERT_SOUND_CHOICES,
     normalize_alert_sound,
 )
+from . import error_codes
 from .ui_row import PING_CLASSES, attach_pointer_cursor, mini_switch, ping_class
 
 
@@ -36,9 +37,11 @@ RESTART_CONFIDENCE_STYLE_CLASSES = {
 MAX_USER_VISIBLE_RESTART_CONFIDENCE_PERCENT = 95
 LEARNING_BLOCKED_TEXT = "Error: Learning Blocked"
 DELETE_LEARNING_TOOLTIP = "Delete learning data for this server"
-LEARNING_BLOCKED_TOOLTIP = (
+LEARNING_BLOCKED_TOOLTIP = error_codes.with_code(
     "This server's saved learning history could not be validated. "
-    "Learning has been suspended to protect the stored data."
+    "Learning has been suspended to protect the stored data. "
+    "You can export the learning data for a bug report, or delete it for this server.",
+    error_codes.E0609,
 )
 JOIN_STATUS_TRANSIENT_SECONDS = 20
 RESTART_PRESENTATION_TOOLTIPS = {

@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Callable, Iterable
 
+from . import error_codes
 from .steam_content_log import JobPhase, SteamActivity
 
 NOT_STARTED_TIMEOUT_S = 600
@@ -378,9 +379,10 @@ def timeout_message(
 ) -> str:
     reason = verdict.reason
     if reason == TimeoutReason.STALLED:
-        return (
+        return error_codes.with_code_suffix(
             f"Steam stopped downloading your mods for {_minutes(stall_s)} minutes. "
-            "Check Steam's Downloads page, then press Join again."
+            "Check Steam's Downloads page, then press Join again.",
+            error_codes.E0320,
         )
     if reason == TimeoutReason.CAP_REACHED:
         detail = ""
@@ -389,20 +391,23 @@ def timeout_message(
                 f" ({_format_size(verdict.known_total_bytes)} at about "
                 f"{_format_rate(verdict.rate_bps)})"
             )
-        return (
+        return error_codes.with_code_suffix(
             "Your mods were taking much longer than expected to download"
-            f"{detail}. Check Steam's Downloads page, then press Join again."
+            f"{detail}. Check Steam's Downloads page, then press Join again.",
+            error_codes.E0321,
         )
     if reason == TimeoutReason.STEAM_NOT_STARTED:
         if verdict.busy_app_name:
-            return (
+            return error_codes.with_code_suffix(
                 f"Steam was busy updating {verdict.busy_app_name} and stopped making "
-                "progress. Check Steam's Downloads page, then press Join again."
+                "progress. Check Steam's Downloads page, then press Join again.",
+                error_codes.E0322,
             )
-        return (
+        return error_codes.with_code_suffix(
             f"Steam didn't start downloading your mods within {_minutes(not_started_s)} "
             "minutes. Check Steam's Downloads page (it may be paused), then press "
-            "Join again."
+            "Join again.",
+            error_codes.E0322,
         )
     return "Mod download failed"
 
