@@ -17,10 +17,13 @@ SRC = ROOT / "src" / "dzll_launcher"
 # (retire it in place instead).
 ISSUED = {
     "DZLL-E0101": "DZLL could not start",
+    "DZLL-E0102": "Settings file could not be read",
+    "DZLL-E0103": "Settings could not be saved",
     "DZLL-E0320": "Mod download stalled",
     "DZLL-E0321": "Mod download took too long",
     "DZLL-E0322": "Steam did not start the mod download",
     "DZLL-E0401": "Server list unavailable",
+    "DZLL-E0403": "Server list could not be updated",
     "DZLL-E0404": "Server list could not be shown",
     "DZLL-E0410": "Direct Connect could not reach Steam",
     "DZLL-E0411": "Server not responding",

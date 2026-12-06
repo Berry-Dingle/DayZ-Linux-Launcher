@@ -124,7 +124,7 @@ class RestartLearningNoticeUI:
                 self.card.add_css_class("restart-notice-reset")
             elif kind == "corrupt_state_recovered":
                 self.card.add_css_class("restart-notice-recovery")
-            elif kind in {"initialization_failed", "persistence_write_failed"}:
+            elif kind in {"initialization_failed", "persistence_write_failed", "app_error"}:
                 self.card.add_css_class("restart-notice-error")
         self.title_label.set_text(notice.title)
         body = notice.body

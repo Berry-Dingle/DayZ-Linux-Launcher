@@ -369,6 +369,20 @@ def _startup_deletion_notice(status: str):
     return show
 
 
+def _app_notice(builder_name: str, *args):
+    def show(win) -> Shown:
+        from . import app_notices
+
+        return _show_notice(win, getattr(app_notices, builder_name)(*args))
+    return show
+
+
+def _settings_problem(kind: str, kept: str | None = None):
+    from .settings import SettingsLoadProblem
+
+    return SettingsLoadProblem(kind, kept)
+
+
 def _learning_blocked(win) -> Shown:
     from . import server_companion_ui
 
@@ -457,6 +471,16 @@ def _build_previews() -> tuple[Preview, ...]:
 
     items = [
         Preview(E.E0101, "Startup error window", _startup),
+        Preview(E.E0102, "Notice card", _app_notice(
+            "settings_load_notice",
+            _settings_problem("damaged", str(Path.home() / ".config/dzll/settings.json.broken-20261206-101500"))),
+            "copy kept"),
+        Preview(E.E0102, "Notice card", _app_notice(
+            "settings_load_notice", _settings_problem("damaged")), "copy not kept"),
+        Preview(E.E0102, "Notice card", _app_notice(
+            "settings_load_notice", _settings_problem("unreadable")), "unreadable"),
+        Preview(E.E0103, "Notice card", _app_notice("settings_save_notice")),
+        Preview(E.E0403, "Notice card", _app_notice("server_list_update_notice")),
         Preview(E.E0320, "Join popup", _join_watchdog("stalled")),
         Preview(E.E0321, "Join popup", _join_watchdog(
             "cap_reached", known_total_bytes=12_000_000_000, rate_bps=2_500_000.0)),

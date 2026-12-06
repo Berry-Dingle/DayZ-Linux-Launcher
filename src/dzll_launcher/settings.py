@@ -1,12 +1,18 @@
 # settings.py
 import json
+import logging
 import os
-from typing import Any, Dict
+import threading
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any, Callable, Dict, Optional
 
 from .atomic_json import atomic_write_json
 from .config import CFG_DIR
 
 SETTINGS_PATH = os.path.join(CFG_DIR, "settings.json")
+
+logger = logging.getLogger(__name__)
 
 DEFAULTS: Dict[str, Any] = {
     # General
@@ -99,15 +105,82 @@ def _validated_persisted_value(key: str, value: Any) -> Any:
         return value if type(value) is str else default
     return value if isinstance(value, type(default)) else default
 
+@dataclass(frozen=True)
+class SettingsLoadProblem:
+    """Why the settings file was not used. ``kept_path`` is the moved copy."""
+
+    kind: str  # "damaged" (not valid settings JSON) or "unreadable" (I/O error)
+    kept_path: Optional[str] = None
+
+
+_load_problem: Optional[SettingsLoadProblem] = None
+_save_failure_lock = threading.Lock()
+_save_failure_reported = False
+_save_failure_handler: Optional[Callable[[], None]] = None
+
+
+def take_load_problem() -> Optional[SettingsLoadProblem]:
+    """The problem found by the last load_settings(), reported once."""
+    global _load_problem
+    problem, _load_problem = _load_problem, None
+    return problem
+
+
+def set_save_failure_handler(handler: Optional[Callable[[], None]]) -> None:
+    """Called once per session, from any thread, when a settings save fails."""
+    global _save_failure_handler
+    _save_failure_handler = handler
+
+
+def clear_save_failure_handler(handler: Callable[[], None]) -> None:
+    """Remove ``handler`` if it is still the registered one."""
+    global _save_failure_handler
+    if _save_failure_handler is handler:
+        _save_failure_handler = None
+
+
+def _keep_damaged_copy(path: str) -> Optional[str]:
+    """Move a damaged settings file aside so the next save cannot overwrite it."""
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    for index in range(100):
+        suffix = f".{index}" if index else ""
+        kept = f"{path}.broken-{stamp}{suffix}"
+        if os.path.exists(kept):
+            continue
+        try:
+            os.replace(path, kept)
+        except OSError:
+            return None
+        return kept
+    return None
+
+
 def _read_json(path: str) -> Dict[str, Any]:
+    global _load_problem
     try:
-        if os.path.exists(path):
-            with open(path, "r", encoding="utf-8") as f:
-                d = json.load(f)
-                if isinstance(d, dict):
-                    return d
-    except Exception:
-        pass
+        if not os.path.exists(path):
+            return {}
+        with open(path, "r", encoding="utf-8") as f:
+            d = json.load(f)
+    except (ValueError, UnicodeDecodeError) as exc:
+        d = exc
+    except OSError as exc:
+        from . import error_codes
+
+        error_codes.log_error(error_codes.E0102, "settings file could not be opened", exc=exc)
+        _load_problem = SettingsLoadProblem("unreadable")
+        return {}
+    if isinstance(d, dict):
+        return d
+    from . import error_codes
+
+    kept = _keep_damaged_copy(path)
+    error_codes.log_error(
+        error_codes.E0102,
+        f"settings file is not valid settings JSON ({type(d).__name__}); "
+        + (f"kept as {os.path.basename(kept)}" if kept else "it could not be moved aside"),
+    )
+    _load_problem = SettingsLoadProblem("damaged", kept)
     return {}
 
 def _write_json(path: str, data: Dict[str, Any]) -> None:
@@ -141,7 +214,30 @@ def save_settings(settings: Dict[str, Any]) -> None:
             clean[k] = v
     if clean.get("steam_install_type") not in ("auto", "native"):
         clean["steam_install_type"] = "auto"
-    _write_json(SETTINGS_PATH, clean)
+    try:
+        _write_json(SETTINGS_PATH, clean)
+    except Exception as exc:
+        _report_save_failure(exc)
+        raise
+
+
+def _report_save_failure(exc: BaseException) -> None:
+    global _save_failure_reported
+    with _save_failure_lock:
+        first = not _save_failure_reported
+        _save_failure_reported = True
+    if not first:
+        logger.debug("settings save failed again: %s", exc)
+        return
+    from . import error_codes
+
+    error_codes.log_error(error_codes.E0103, "settings.json could not be written", exc=exc)
+    handler = _save_failure_handler
+    if handler is not None:
+        try:
+            handler()
+        except Exception:
+            logger.exception("settings save failure handler failed")
 
 def reset_settings() -> Dict[str, Any]:
     s = dict(DEFAULTS)

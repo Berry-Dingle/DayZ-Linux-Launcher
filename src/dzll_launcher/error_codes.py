@@ -39,6 +39,8 @@ CODES: dict[str, ErrorCode] = {}
 
 # E01xx: startup and configuration
 E0101 = _code("0101", "DZLL could not start")
+E0102 = _code("0102", "Settings file could not be read")
+E0103 = _code("0103", "Settings could not be saved")
 
 # E03xx: mod downloads for Join (download watchdog)
 E0320 = _code("0320", "Mod download stalled")
@@ -47,6 +49,7 @@ E0322 = _code("0322", "Steam did not start the mod download")
 
 # E04xx: server list, Direct Connect and saved servers
 E0401 = _code("0401", "Server list unavailable")
+E0403 = _code("0403", "Server list could not be updated")
 E0404 = _code("0404", "Server list could not be shown")
 E0410 = _code("0410", "Direct Connect could not reach Steam")
 E0411 = _code("0411", "Server not responding")

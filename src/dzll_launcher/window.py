@@ -237,7 +237,8 @@ from .steam_global_players import SteamGlobalPlayersPoller
 from .update_check import manual_update_check, startup_update_info
 from . import update_package as update_package_module
 from . import update_install as update_install_module
-from . import error_codes, server_companion_audio, server_companion_state
+from . import app_notices, error_codes, server_companion_audio, server_companion_state
+from . import settings as settings_module
 from .local_connectivity import (
     IncidentVerdict,
     ServerCompanionConnectivityGuard,
@@ -629,6 +630,7 @@ class DZLLWindow(Gtk.ApplicationWindow):
 
         # SETTINGS (persisted)
         self.settings = load_settings()
+        self._settings_load_problem = settings_module.take_load_problem()
         self._ping_cutoff_ms = int(self.settings.get("high_ping_cutoff_ms", 250) or 250)
 
         # Steam global players state
@@ -1072,6 +1074,10 @@ class DZLLWindow(Gtk.ApplicationWindow):
             show_notice=self.restart_learning_notice_ui.show,
         )
         self._connect_startup_notice_blockers()
+        if self._settings_load_problem is not None:
+            self.queue_app_notice(app_notices.settings_load_notice(self._settings_load_problem))
+        self._settings_save_failure_handler = lambda: GLib.idle_add(self._on_settings_save_failed)
+        settings_module.set_save_failure_handler(self._settings_save_failure_handler)
 
         # MAIN UI
         self.content_root.append(hr())
@@ -2548,6 +2554,9 @@ class DZLLWindow(Gtk.ApplicationWindow):
         if getattr(self, "_shutdown_cleanup_done", False):
             return
         self._shutdown_cleanup_done = True
+        save_failure_handler = getattr(self, "_settings_save_failure_handler", None)
+        if save_failure_handler is not None:
+            settings_module.clear_save_failure_handler(save_failure_handler)
         DZLLWindow._cancel_startup_row_batches(self, "shutdown")
         mod_suggestions = getattr(self, "_mod_suggestions", None)
         if mod_suggestions is not None:  # absent if construction failed before it was built
@@ -5591,6 +5600,19 @@ class DZLLWindow(Gtk.ApplicationWindow):
             coordinator.update_visibility_changed(bool(visible))
         return False
 
+    def queue_app_notice(self, notice) -> bool:
+        """Show a DZLL notice on the notice card, after any notice already showing."""
+        coordinator = getattr(self, "_startup_presentation", None)
+        if coordinator is not None:
+            return bool(coordinator.queue_notice(notice))
+        presenter = getattr(self, "restart_learning_notice_ui", None)
+        return bool(presenter is not None and presenter.show(notice))
+
+    def _on_settings_save_failed(self):
+        if not bool(getattr(self, "_shutdown_cleanup_done", False)):
+            self.queue_app_notice(app_notices.settings_save_notice())
+        return False
+
     def _on_restart_learning_notice_hidden(self):
         coordinator = getattr(self, "_startup_presentation", None)
         if coordinator is not None:
@@ -5850,16 +5872,13 @@ class DZLLWindow(Gtk.ApplicationWindow):
         self._set_updating(True, "Updating The Server Database, Please Wait…")
 
         def finish(rows, ok, err=None):
-            if err is not None:
-                print(f"[DB] Manual server database update failed: {err}")
+            if err is not None or not ok:
+                detail = f"manual server database update failed: {err or 'fetch returned false'}"
+                print(f"[DB] {detail}")
+                error_codes.log_error(error_codes.E0403, detail)
                 self._set_updating(False)
                 self._server_db_update_inflight = False
-                return False
-
-            if not ok:
-                print("[DB] Manual server database update failed: fetch returned false")
-                self._set_updating(False)
-                self._server_db_update_inflight = False
+                self.queue_app_notice(app_notices.server_list_update_notice())
                 return False
 
             self._apply_db_rows(rows, ok)

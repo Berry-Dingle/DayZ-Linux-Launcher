@@ -41,6 +41,23 @@ data. Every new code needs a preview (`tests/test_error_preview.py`).
 - **Source:** `app.py`, `DZLLApp._handle_window_startup_failure` /
   `_present_startup_failure`.
 
+### DZLL-E0102: Settings file could not be read
+
+- **Means:** `~/.config/dzll/settings.json` was damaged or could not be
+  opened, so DZLL started with the default settings. A damaged file is moved
+  aside as `settings.json.broken-<date>-<time>` so it is not overwritten.
+- **Try:** check your settings (Steam, mods, filters) before you join a
+  server. You can open the kept copy in a text editor to see your old values.
+- **Source:** `settings.py`, `_read_json`; notice in `app_notices.py`.
+
+### DZLL-E0103: Settings could not be saved
+
+- **Means:** DZLL could not write `~/.config/dzll/settings.json`, so changes
+  made now will be lost when DZLL closes. Shown once per session.
+- **Try:** check that `~/.config/dzll` is writable and the disk has free
+  space, then change the setting again.
+- **Source:** `settings.py`, `save_settings`; notice in `app_notices.py`.
+
 ## E03xx: Mod downloads for Join
 
 ### DZLL-E0320: Mod download stalled
@@ -76,6 +93,13 @@ data. Every new code needs a preview (`tests/test_error_preview.py`).
 - **Try:** check your internet connection, then press Refresh, or use
   Settings → Update Server Database.
 - **Source:** `window.py`, `DZLLWindow._finish_db_rows_application`.
+
+### DZLL-E0403: Server list could not be updated
+
+- **Means:** Settings → Update Server Database could not download a new
+  server list. DZLL keeps showing the previous list.
+- **Try:** check your internet connection, then try again later.
+- **Source:** `window.py`, `DZLLWindow._manual_update_server_database`.
 
 ### DZLL-E0404: Server list could not be shown
 
