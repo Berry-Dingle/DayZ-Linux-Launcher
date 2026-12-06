@@ -297,7 +297,6 @@ def test_server_companion_backdrop_preserves_feature_colours():
         ".server-companion-panel:backdrop .ping-good",
         ".server-companion-panel:backdrop .ping-offline",
         ".server-companion-panel:backdrop button.server-companion-power-on-button",
-        ".server-companion-panel:backdrop button.server-companion-power-off-button",
         ".server-companion-panel:backdrop scale.horizontal slider",
     ):
         assert selector_or_rule in css

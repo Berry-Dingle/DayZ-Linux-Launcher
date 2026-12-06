@@ -1745,14 +1745,6 @@ def get_app_css(
           filter: none;
         }}
 
-        .server-companion-panel:backdrop button.server-companion-power-off-button,
-        .server-companion-panel:backdrop button.server-companion-power-off-button image {{
-          background: transparent;
-          color: @dzll_error;
-          opacity: 1;
-          filter: none;
-        }}
-
         .server-companion-panel-docked {{
           border-left: 1px solid @dzll_divider;
         }}
@@ -1780,40 +1772,9 @@ def get_app_css(
           color: @dzll_restart_learning;
         }}
 
-        button.server-companion-power-off-button {{
-          background: transparent;
-          color: @dzll_error;
-          padding: 0;
-          min-height: 0;
-          min-width: 0;
-          border: none;
-          box-shadow: none;
-          outline: none;
-        }}
-
-        button.server-companion-power-off-button:hover,
-        button.server-companion-power-off-button:active,
-        button.server-companion-power-off-button:focus,
-        button.server-companion-power-off-button:focus-visible {{
-          background: transparent;
-          color: @dzll_error;
-          border: none;
-          box-shadow: none;
-          outline: none;
-        }}
-
-        button.server-companion-power-off-button .server-companion-power-off-icon {{
-          color: @dzll_error;
-        }}
-
         .server-companion-panel button.server-companion-power-on-button,
         .server-companion-panel button.server-companion-power-on-button image {{
           color: @dzll_restart_learning;
-        }}
-
-        .dzll-app-root button.server-companion-power-off-button,
-        .dzll-app-root button.server-companion-power-off-button image {{
-          color: @dzll_error;
         }}
 
         .dzll-app-root button.server-companion-delete-learning-button {{
