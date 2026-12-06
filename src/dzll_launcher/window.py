@@ -4356,6 +4356,9 @@ class DZLLWindow(Gtk.ApplicationWindow):
         old_key = self._server_companion_restart_learning_key()
         snapshot = server_companion_state.snapshot_from_obj(obj)
         new_key = f"{ip}:{gport}" if ip and gport > 0 else None
+        if new_key and DZLLWindow._server_companion_actively_polling(self, new_key):
+            DZLLWindow._keep_server_companion_session(self, obj, new_key, persist)
+            return
         self._cancel_server_companion_recovery_confirmation()
         self._cancel_server_companion_pending_recovery_alert()
         DZLLWindow._close_server_companion_connectivity_incident(
@@ -4398,6 +4401,35 @@ class DZLLWindow(Gtk.ApplicationWindow):
             panel.set_polling_paused(False)
         self._refresh_server_companion_monitor_highlight()
         self._start_server_companion_polling()
+
+    def _server_companion_actively_polling(self, key: str) -> bool:
+        """``key`` is the monitored server and its polling is running."""
+        return bool(
+            key == self._server_companion_restart_learning_key()
+            and getattr(self, "_server_companion_snapshot", None) is not None
+            and bool(self.settings.get("show_server_companion", False))
+            and not bool(getattr(self, "_server_companion_poll_paused", False))
+            and int(getattr(self, "_server_companion_poll_timer_id", 0) or 0)
+        )
+
+    def _keep_server_companion_session(self, obj: ServerObject, key: str, persist: bool) -> None:
+        """Re-selecting the server already being polled (for example when
+        DayZ starts after joining it) keeps the poll generation and the
+        monitoring session. A new session would end a restart still in
+        progress as ``SERVER_SWITCH`` and make it learning-ineligible."""
+        self._debug_server_companion_alert(
+            f"same server re-selected; keeping monitoring session: server={key!r}"
+        )
+        self._server_companion_obj = obj
+        if persist:
+            data = server_companion_state.persisted_from_obj(obj)
+            self._last_server_companion_saved = data
+            try:
+                save_last_companion_server(data)
+            except Exception:
+                pass
+        self._record_server_companion_monitor_started(key)
+        self._refresh_server_companion_monitor_highlight()
 
     def clear_server_companion(self):
         self._cancel_server_companion_recovery_confirmation()
