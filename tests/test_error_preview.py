@@ -52,6 +52,7 @@ def test_copied_texts_still_match_production():
     for _code, title, body in error_preview.TRANSFER_TEXTS:
         assert title in transfer, title
         assert body in transfer, body
+    assert error_preview.JOIN_READINESS_PREFIX in _string_constants("join_prepare.py")
     update = _string_constants("update_package.py") | _string_constants("update_ui.py")
     for _code, message in error_preview.UPDATE_TEXTS:
         assert message in update, message

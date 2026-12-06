@@ -24,6 +24,7 @@ data. Every new code needs a preview (`tests/test_error_preview.py`).
 | Range | Area |
 |---|---|
 | E01xx | Startup and configuration |
+| E02xx | Steam |
 | E03xx | Mod downloads for Join |
 | E04xx | Server list, Direct Connect and saved servers |
 | E05xx | Game launch |
@@ -57,6 +58,64 @@ data. Every new code needs a preview (`tests/test_error_preview.py`).
 - **Try:** check that `~/.config/dzll` is writable and the disk has free
   space, then change the setting again.
 - **Source:** `settings.py`, `save_settings`; notice in `app_notices.py`.
+
+## E02xx: Steam
+
+DZLL checks that native Steam is running and ready before it downloads mods
+for a Join, a background download or the Mod Manager.
+
+### DZLL-E0201: Steam is not running
+
+- **Means:** Steam was not running, and Start Steam on Join is off.
+- **Try:** open Steam, or turn on Start Steam on Join in Settings, then try
+  again.
+- **Source:** `steam_ugc_backend.py`, `_run_ugc_native_steam_preflight` (reason `native_steam_not_running`).
+
+### DZLL-E0202: Native Steam not found
+
+- **Means:** DZLL could not find the native Steam app (`~/.local/share/Steam`
+  or `~/.steam/steam`). DZLL does not use Flatpak Steam to download mods.
+- **Try:** install your distribution's native Steam package and log in once,
+  then try again.
+- **Source:** `steam_ugc_backend.py`, `_run_ugc_native_steam_preflight` (reason `native_steam_not_found`);
+  `window.py`, `DZLLWindow._start_native_steam_for_join`.
+
+### DZLL-E0203: Flatpak Steam is running
+
+- **Means:** the Flatpak version of Steam is running. DZLL needs the native
+  Steam app to download mods.
+- **Try:** close Flatpak Steam, start native Steam, then try again.
+- **Source:** `steam_ugc_backend.py`, `_run_ugc_native_steam_preflight` (reason `flatpak_steam_running`).
+
+### DZLL-E0204: Steam could not be started
+
+- **Means:** DZLL found native Steam but could not start it.
+- **Try:** open Steam yourself, then try again. The log has the system error.
+- **Source:** `steam_ugc_backend.py`, `_run_ugc_native_steam_preflight` (reason `native_steam_start_failed`);
+  `window.py`, `DZLLWindow._start_native_steam_for_join`.
+
+### DZLL-E0205: Steam did not become ready
+
+- **Means:** Steam was starting or running but did not answer DZLL's mod
+  check in time. It may be waiting for a login, an update or another prompt.
+- **Try:** look at the Steam window, finish any login or update, then try
+  again. The log has the helper's last answer.
+- **Source:** `steam_ugc_backend.py`, `_run_ugc_native_steam_preflight` (reason `steam_not_ready`); `join_prepare.py`,
+  `join_prepare_and_launch` (readiness failure).
+
+### DZLL-E0206: Steam could not be checked
+
+- **Means:** DZLL could not tell whether Steam was running.
+- **Try:** try again. If it keeps happening, report it with the log file.
+- **Source:** `steam_ugc_backend.py`, `_run_ugc_native_steam_preflight` (reasons `steam_native_unavailable`,
+  `steam_process_check_failed`).
+
+### DZLL-E0207: No mod to check Steam with
+
+- **Means:** an internal problem: DZLL was asked to check Steam without a
+  mod to check.
+- **Try:** try again, and report it with the log file.
+- **Source:** `steam_ugc_backend.py`, `_run_ugc_native_steam_preflight` (reason `no_probe_item`).
 
 ## E03xx: Mod downloads for Join
 

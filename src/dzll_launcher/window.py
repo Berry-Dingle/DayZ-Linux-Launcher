@@ -10259,9 +10259,12 @@ class DZLLWindow(Gtk.ApplicationWindow):
         return result
 
     def _start_native_steam_for_join(self) -> tuple[bool, str]:
+        from .steam_ugc_backend import STEAM_NOT_FOUND_TEXT, STEAM_START_FAILED_TEXT
+
         steam_cmd = resolve_native_steam_cmd()
         if not steam_cmd:
-            return False, "Native Steam executable was not found."
+            error_codes.log_error(error_codes.E0202, "Start Steam for Join: no native Steam command")
+            return False, error_codes.with_code_suffix(STEAM_NOT_FOUND_TEXT, error_codes.E0202)
         try:
             subprocess.Popen(
                 [steam_cmd, "-silent"],
@@ -10271,7 +10274,8 @@ class DZLLWindow(Gtk.ApplicationWindow):
                 start_new_session=True,
             )
         except Exception as exc:
-            return False, f"Failed to start native Steam: {exc}"
+            error_codes.log_error(error_codes.E0204, "Start Steam for Join", exc=exc)
+            return False, error_codes.with_code_suffix(STEAM_START_FAILED_TEXT, error_codes.E0204)
         return True, ""
 
     def _finish_start_steam_join_consent(
@@ -10387,7 +10391,10 @@ class DZLLWindow(Gtk.ApplicationWindow):
             try:
                 return self._start_native_steam_for_join()
             except Exception as exc:
-                return False, f"Failed to start native Steam: {exc}"
+                from .steam_ugc_backend import STEAM_START_FAILED_TEXT
+
+                error_codes.log_error(error_codes.E0204, "Start Steam for Join", exc=exc)
+                return False, error_codes.with_code_suffix(STEAM_START_FAILED_TEXT, error_codes.E0204)
 
         try:
             if is_native_steam_client_running():

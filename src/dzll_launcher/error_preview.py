@@ -289,6 +289,24 @@ def _join_watchdog(reason: str, **verdict_fields):
     return show
 
 
+def _join_steam_readiness(reason: str, text_name: str, code: str, module: str = "steam_ugc_backend"):
+    """The Join popup's readiness failure, built as join_prepare builds it."""
+    def show(win) -> Shown:
+        import importlib
+
+        from . import steam_ugc_backend
+
+        events = []
+        text = getattr(importlib.import_module(f"dzll_launcher.{module}"), text_name)
+        steam_ugc_backend._ugc_preflight_event(
+            events.append, text, ok=False, reason=reason, error=True, code=code,
+            log_detail=PREVIEW_DETAIL,
+        )
+        message = f"{JOIN_READINESS_PREFIX}Preview Server. {events[-1]['message']}"
+        return _stand_in(win, "Join popup", "", message)
+    return show
+
+
 def _join_launch(error_kind: str):
     def show(win) -> Shown:
         from . import window as window_module
@@ -454,6 +472,9 @@ TRANSFER_TEXTS = (
      "The deletion could not be prepared, so no learning data was deleted. Try again."),
 )
 
+# join_prepare.join_prepare_and_launch, readiness failure.
+JOIN_READINESS_PREFIX = "DZLL could not check mods with Steam for "
+
 UPDATE_TEXTS = (
     (E.E0702, "This release has no package for your system."),
     (E.E0703, "This release is not signed."),
@@ -481,6 +502,20 @@ def _build_previews() -> tuple[Preview, ...]:
             "settings_load_notice", _settings_problem("unreadable")), "unreadable"),
         Preview(E.E0103, "Notice card", _app_notice("settings_save_notice")),
         Preview(E.E0403, "Notice card", _app_notice("server_list_update_notice")),
+        Preview(E.E0201, "Join popup", _join_steam_readiness(
+            "native_steam_not_running", "STEAM_NOT_RUNNING_TEXT", E.E0201)),
+        Preview(E.E0202, "Join popup", _join_steam_readiness(
+            "native_steam_not_found", "STEAM_NOT_FOUND_TEXT", E.E0202)),
+        Preview(E.E0203, "Join popup", _join_steam_readiness(
+            "flatpak_steam_running", "FLATPAK_STEAM_RUNNING_TEXT", E.E0203)),
+        Preview(E.E0204, "Join popup", _join_steam_readiness(
+            "native_steam_start_failed", "STEAM_START_FAILED_TEXT", E.E0204)),
+        Preview(E.E0205, "Join popup", _join_steam_readiness(
+            "steam_not_ready", "STEAM_START_TIMEOUT_MESSAGE", E.E0205, "download_watchdog")),
+        Preview(E.E0206, "Join popup", _join_steam_readiness(
+            "steam_process_check_failed", "STEAM_CHECK_FAILED_TEXT", E.E0206)),
+        Preview(E.E0207, "Join popup", _join_steam_readiness(
+            "no_probe_item", "NO_PROBE_ITEM_TEXT", E.E0207)),
         Preview(E.E0320, "Join popup", _join_watchdog("stalled")),
         Preview(E.E0321, "Join popup", _join_watchdog(
             "cap_reached", known_total_bytes=12_000_000_000, rate_bps=2_500_000.0)),

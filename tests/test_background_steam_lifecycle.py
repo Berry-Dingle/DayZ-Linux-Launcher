@@ -111,7 +111,9 @@ def test_start_exception_is_explicit_error(monkeypatch):
     )
     assert result.status is BackgroundConsentStatus.ERROR
     assert result.startup_state == "error"
-    assert "launcher exception" in result.error
+    # The user sees plain text with a code; the exception goes to the log.
+    assert "launcher exception" not in result.error
+    assert result.error.endswith("(DZLL-E0204)")
     assert harness.started == 1
     assert not harness._join_steam_start_allowed
 
@@ -224,7 +226,10 @@ def test_readiness_timeout_retains_last_helper_error_without_forwarding_probe(
     assert events[-1]["helper_code"] == "missing_symbols"
     assert events[-1]["helper_message"] == "Steam UGC entry point unavailable"
     assert events[-1]["helper_returncode"] == 3
-    assert "Last helper error (missing_symbols)" in events[-1]["message"]
+    # The helper detail stays in the event fields and the log, not the message.
+    assert "missing_symbols" not in events[-1]["message"]
+    assert events[-1]["message"].endswith("(DZLL-E0205)")
+    assert events[-1]["code"] == "DZLL-E0205"
 
 
 def test_wait_only_readiness_cancel_is_prompt_and_launches_nothing(monkeypatch):

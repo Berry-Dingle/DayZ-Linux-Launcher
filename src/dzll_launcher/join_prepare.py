@@ -6,7 +6,7 @@ import threading
 import time
 import traceback
 
-from . import workshop_mods
+from . import error_codes, workshop_mods
 from .launcher_state import linux_to_win_path_under_prefix
 from .mod_metadata import clean_display_mod_name
 from .preparation_contracts import (
@@ -286,6 +286,9 @@ def prepare_required_mods(win, mods, workshop_dir, mod_management_enabled,
                     )
                     if detail:
                         err_msg = f"{err_msg} {detail}"
+                    if "(DZLL-E" not in err_msg:
+                        # No coded preflight failure reached us: the generic code.
+                        err_msg = error_codes.with_code_suffix(err_msg, error_codes.E0205)
                 logger.error(
                     "Steam UGC readiness failed before required mod state query: %s",
                     err_msg,

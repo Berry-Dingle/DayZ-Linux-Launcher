@@ -27,6 +27,7 @@ from typing import Callable, Iterable
 
 from .workshop_path_safety import safe_native_workshop_mutation_path
 from . import download_watchdog as _download_watchdog
+from . import error_codes
 from . import steam_content_log as _steam_content_log
 
 
@@ -1564,9 +1565,42 @@ def _progress(progress_cb, event: dict) -> None:
             pass
 
 
+# Steam preflight failure texts (shared with window.py and the error preview).
+STEAM_NOT_FOUND_TEXT = (
+    "DZLL could not find native Steam. Install the native Steam package, then "
+    "try again."
+)
+STEAM_START_FAILED_TEXT = "DZLL could not start Steam. Open Steam yourself, then try again."
+STEAM_CHECK_FAILED_TEXT = (
+    "DZLL could not check Steam. Try again, and report this if it happens again."
+)
+STEAM_NOT_RUNNING_TEXT = (
+    "Steam is not running. Open Steam, or turn on Start Steam on Join in "
+    "Settings, then try again."
+)
+FLATPAK_STEAM_RUNNING_TEXT = (
+    "Flatpak Steam is running. DZLL needs the native Steam app to download "
+    "mods. Close Flatpak Steam, start native Steam, then try again."
+)
+NO_PROBE_ITEM_TEXT = (
+    "DZLL had no mod to check Steam with. Try again, and report this if it "
+    "happens again."
+)
+# Fixed-timeout mode; the Steam-aware wait uses
+# download_watchdog.STEAM_START_TIMEOUT_MESSAGE.
+STEAM_NOT_READY_TEXT = (
+    "Steam did not become ready. Please make sure native Steam is running and logged in."
+)
+
+
 def _ugc_preflight_event(progress_cb, message: str, *, ok=None, reason: str = "", error: bool = False,
                          helper_code=None, helper_message=None, helper_returncode=None,
-                         detail: str | None = None, start_wait: str | None = None) -> None:
+                         detail: str | None = None, start_wait: str | None = None,
+                         code: str = "", log_detail: str = "") -> None:
+    if code:
+        # A failure the user sees: log the technical detail, show the code.
+        error_codes.log_error(code, f"Steam preflight {reason}: {log_detail or message}")
+        message = error_codes.with_code_suffix(message, code)
     event = {
         "backend": "steam_ugc",
         "type": "preflight",
@@ -1588,6 +1622,8 @@ def _ugc_preflight_event(progress_cb, message: str, *, ok=None, reason: str = ""
         event["helper_message"] = helper_message
     if helper_returncode is not None:
         event["helper_returncode"] = helper_returncode
+    if code:
+        event["code"] = code
     _progress(progress_cb, event)
 
 
@@ -1630,21 +1666,24 @@ def _run_ugc_native_steam_preflight(
     try:
         from .steam_native import is_flatpak_steam_running, is_native_steam_running, resolve_native_steam_cmd
     except Exception as exc:
-        message = f"Steam preflight failed: {exc}"
-        _ugc_preflight_event(progress_cb, message, ok=False, reason="steam_native_unavailable", error=True)
-        eprint(f"[Steam UGC] {message}")
+        message = STEAM_CHECK_FAILED_TEXT
+        _ugc_preflight_event(progress_cb, message, ok=False, reason="steam_native_unavailable", error=True,
+                             code=error_codes.E0206, log_detail=repr(exc))
+        eprint(f"[Steam UGC] Steam preflight failed: {exc}")
         return False
 
     try:
         if is_flatpak_steam_running():
-            message = "Flatpak Steam is running. DZLL UGC install requires native Steam."
-            _ugc_preflight_event(progress_cb, message, ok=False, reason="flatpak_steam_running", error=True)
+            message = FLATPAK_STEAM_RUNNING_TEXT
+            _ugc_preflight_event(progress_cb, message, ok=False, reason="flatpak_steam_running", error=True,
+                                 code=error_codes.E0203)
             eprint(f"[Steam UGC] {message}")
             return False
     except Exception as exc:
-        message = f"Could not check Steam process type: {exc}"
-        _ugc_preflight_event(progress_cb, message, ok=False, reason="steam_process_check_failed", error=True)
-        eprint(f"[Steam UGC] {message}")
+        message = STEAM_CHECK_FAILED_TEXT
+        _ugc_preflight_event(progress_cb, message, ok=False, reason="steam_process_check_failed", error=True,
+                             code=error_codes.E0206, log_detail=repr(exc))
+        eprint(f"[Steam UGC] Could not check Steam process type: {exc}")
         return False
 
     start_watch = _steam_start_watch() if timeout_s is None else None
@@ -1657,15 +1696,17 @@ def _run_ugc_native_steam_preflight(
     policy = _steam_launch_policy(launch_policy, allow_start_steam)
     if not native_running:
         if policy is SteamLaunchPolicy.REQUIRE_RUNNING:
-            message = "Native Steam is not running. Start Steam before joining, or enable Start Steam on Join."
-            _ugc_preflight_event(progress_cb, message, ok=False, reason="native_steam_not_running", error=True)
+            message = STEAM_NOT_RUNNING_TEXT
+            _ugc_preflight_event(progress_cb, message, ok=False, reason="native_steam_not_running", error=True,
+                                 code=error_codes.E0201)
             eprint(f"[Steam UGC] {message}")
             return False
         if policy is SteamLaunchPolicy.BACKEND_ALLOWED:
             steam_cmd = resolve_native_steam_cmd()
             if not steam_cmd:
-                message = "Native Steam executable was not found. DZLL UGC install cannot continue."
-                _ugc_preflight_event(progress_cb, message, ok=False, reason="native_steam_not_found", error=True)
+                message = STEAM_NOT_FOUND_TEXT
+                _ugc_preflight_event(progress_cb, message, ok=False, reason="native_steam_not_found", error=True,
+                                     code=error_codes.E0202)
                 eprint(f"[Steam UGC] {message}")
                 return False
             _ugc_preflight_event(progress_cb, "Starting Steam...")
@@ -1684,9 +1725,10 @@ def _run_ugc_native_steam_preflight(
                     start_new_session=True,
                 )
             except Exception as exc:
-                message = f"Failed to start native Steam: {exc}"
-                _ugc_preflight_event(progress_cb, message, ok=False, reason="native_steam_start_failed", error=True)
-                eprint(f"[Steam UGC] {message}")
+                message = STEAM_START_FAILED_TEXT
+                _ugc_preflight_event(progress_cb, message, ok=False, reason="native_steam_start_failed", error=True,
+                                     code=error_codes.E0204, log_detail=repr(exc))
+                eprint(f"[Steam UGC] Failed to start native Steam: {exc}")
                 return False
         else:
             _ugc_preflight_event(progress_cb, "Waiting for Steam...")
@@ -1695,8 +1737,9 @@ def _run_ugc_native_steam_preflight(
 
     probe_ids = ids[:1] if ids else []
     if not probe_ids:
-        message = "No Workshop item was available for Steam readiness probing."
-        _ugc_preflight_event(progress_cb, message, ok=False, reason="no_probe_item", error=True)
+        message = NO_PROBE_ITEM_TEXT
+        _ugc_preflight_event(progress_cb, message, ok=False, reason="no_probe_item", error=True,
+                             code=error_codes.E0207)
         eprint(f"[Steam UGC] {message}")
         return False
 
@@ -1782,23 +1825,25 @@ def _run_ugc_native_steam_preflight(
     if start_watch is not None:
         message = _download_watchdog.STEAM_START_TIMEOUT_MESSAGE
     else:
-        message = "Steam did not become ready. Please make sure native Steam is running and logged in."
+        message = STEAM_NOT_READY_TEXT
     helper_code = None
     helper_message = None
+    technical = ""
     if last_probe_error is not None:
         helper_code = last_probe_error.get("code")
         helper_message = last_probe_error.get("message")
         if helper_code or helper_message:
-            message += f" Last helper error ({helper_code or 'unknown'}): {helper_message or '<no message>'}"
+            technical = f"Last helper error ({helper_code or 'unknown'}): {helper_message or '<no message>'}"
     elif last_probe_rc is not None:
-        message += f" Last helper exit status: {last_probe_rc}."
+        technical = f"Last helper exit status: {last_probe_rc}."
     _ugc_preflight_event(
         progress_cb, message, ok=False, reason="steam_not_ready", error=True,
         helper_code=helper_code, helper_message=helper_message,
         helper_returncode=last_probe_error_rc if last_probe_error is not None else last_probe_rc,
         start_wait=start_timeout.value if start_timeout is not None else None,
+        code=error_codes.E0205, log_detail=f"{message} {technical}".strip(),
     )
-    eprint(f"[Steam UGC] {message}")
+    eprint(f"[Steam UGC] {message} {technical}".rstrip())
     return False
 
 
