@@ -465,6 +465,47 @@ def _initialize_companion_restart_runtime_for_window(
     )
 
 
+# User-facing error texts, shared with the dev error preview (error_preview.py).
+SERVER_LIST_UNAVAILABLE_TEXT = error_codes.with_code_suffix(
+    "No servers found. DZLL could not download the server list and "
+    "has no saved copy. Check your internet connection, then press "
+    "Refresh.",
+    error_codes.E0401,
+)
+SERVER_LIST_BUILD_FAILED_TEXT = error_codes.with_code_suffix(
+    "No servers found. DZLL could not build the server list. "
+    "Restart DZLL, and report this if it happens again.",
+    error_codes.E0404,
+)
+UPDATE_CHECK_FAILED_TEXT = error_codes.with_code_suffix(
+    "Could not check for updates", error_codes.E0701
+)
+JOIN_LAUNCH_ERROR_HEADING = "DZLL could not submit the launch request to Steam."
+WATCHER_START_FAILED_TEXT = error_codes.with_code_suffix(
+    "DZLL could not start watching for DayZ. DayZ may still start, "
+    "but Server Companion and Discord status won't follow it.",
+    error_codes.E0503,
+)
+WATCHER_TIMEOUT_TEXT = error_codes.with_code_suffix(
+    "DZLL did not see DayZ start within 2 minutes. Check Steam "
+    "for a prompt or an error, then try again.",
+    error_codes.E0504,
+)
+
+
+def join_launch_error_text(error_kind: str) -> tuple[str, str]:
+    """The code and status text for a launch request Steam did not take."""
+    if str(error_kind or "") == "popen":
+        code = error_codes.E0501
+        guidance = "Make sure Steam is running, then press Join again."
+    else:
+        code = error_codes.E0502
+        guidance = "Press Join again, and report this if it happens again."
+    return code, error_codes.with_code_suffix(
+        f"{JOIN_LAUNCH_ERROR_HEADING} {guidance}", code
+    )
+
+
 def _pending_import_startup_error_kind(result) -> str:
     """Preserve the pending transaction stage in disabled-runtime diagnostics."""
 
@@ -5863,11 +5904,7 @@ class DZLLWindow(Gtk.ApplicationWindow):
                 set_status("You have the latest version")
             else:
                 error_codes.log_error(error_codes.E0701, f"manual update check returned {state!r}")
-                set_status(
-                    error_codes.with_code_suffix(
-                        "Could not check for updates", error_codes.E0701
-                    )
-                )
+                set_status(UPDATE_CHECK_FAILED_TEXT)
             return False
 
         def worker():
@@ -6002,12 +6039,7 @@ class DZLLWindow(Gtk.ApplicationWindow):
             self._server_companion_rows_loaded = False
             msg = "No Servers Found."
             if not fetched_ok:
-                msg = error_codes.with_code_suffix(
-                    "No servers found. DZLL could not download the server list and "
-                    "has no saved copy. Check your internet connection, then press "
-                    "Refresh.",
-                    error_codes.E0401,
-                )
+                msg = SERVER_LIST_UNAVAILABLE_TEXT
                 error_codes.log_error(
                     error_codes.E0401, "server database download failed and no usable local copy"
                 )
@@ -6628,13 +6660,7 @@ class DZLLWindow(Gtk.ApplicationWindow):
         self._server_companion_rows_loaded = False
         try:
             error_codes.log_error(error_codes.E0404, "startup server list build failed")
-            self.empty_label.set_text(
-                error_codes.with_code_suffix(
-                    "No servers found. DZLL could not build the server list. "
-                    "Restart DZLL, and report this if it happens again.",
-                    error_codes.E0404,
-                )
-            )
+            self.empty_label.set_text(SERVER_LIST_BUILD_FAILED_TEXT)
             self.empty_label.set_visible(True)
             self._complete_startup_presentation()
         except Exception:
@@ -10034,21 +10060,14 @@ class DZLLWindow(Gtk.ApplicationWindow):
         return self._cleanup_join_attempt(active.attempt_id, reason)
 
     def _show_join_launch_error(self, attempt_id: int, reason: str, error_kind: str = "") -> None:
-        message = "DZLL could not submit the launch request to Steam."
+        message = JOIN_LAUNCH_ERROR_HEADING
         detail = str(reason or "Unknown launch-command error.").strip()
-        if str(error_kind or "") == "popen":
-            code = error_codes.E0501
-            guidance = "Make sure Steam is running, then press Join again."
-        else:
-            code = error_codes.E0502
-            guidance = "Press Join again, and report this if it happens again."
+        code, status_text = join_launch_error_text(error_kind)
         error_codes.log_error(code, f"launch {error_kind or 'unknown'} failure: {detail}")
         self._join_log(attempt_id, "launch-command exception", reason=detail)
         try:
             self._show_join_progress_overlay(message)
-            self._steam_ugc_render_status(
-                error_codes.with_code_suffix(f"{message} {guidance}", code), error=True
-            )
+            self._steam_ugc_render_status(status_text, error=True)
             self._mod_download_backend_active = ""
             self.join_preparation_cancel_button.set_label("Close")
             self.join_preparation_cancel_button.set_sensitive(True)
@@ -10484,14 +10503,7 @@ class DZLLWindow(Gtk.ApplicationWindow):
             if attempt_id:
                 logger.exception("Could not start the DayZ launch process watcher")
                 error_codes.log_error(error_codes.E0503, "watcher thread did not start")
-                self._join_popup_watcher_failure(
-                    attempt_id,
-                    error_codes.with_code_suffix(
-                        "DZLL could not start watching for DayZ. DayZ may still start, "
-                        "but Server Companion and Discord status won't follow it.",
-                        error_codes.E0503,
-                    ),
-                )
+                self._join_popup_watcher_failure(attempt_id, WATCHER_START_FAILED_TEXT)
 
     def _watch_dayz_session_until_exit(self, attempt_id: int = 0) -> None:
         """
@@ -10660,11 +10672,7 @@ class DZLLWindow(Gtk.ApplicationWindow):
                         self._join_watcher_ui_call(
                             self._join_popup_watcher_failure,
                             attempt_id,
-                            error_codes.with_code_suffix(
-                                "DZLL did not see DayZ start within 2 minutes. Check Steam "
-                                "for a prompt or an error, then try again.",
-                                error_codes.E0504,
-                            ),
+                            WATCHER_TIMEOUT_TEXT,
                         )
                     return
 

@@ -135,6 +135,19 @@ class DZLLApp(Gtk.Application):
             self.window = None
             self._cleanup_failed_window(candidate)
             self._handle_window_startup_failure(tuple(self.get_windows()), exc)
+            return
+        self._maybe_open_error_preview(candidate)
+
+    @staticmethod
+    def _maybe_open_error_preview(window) -> None:
+        """Dev only: DZLL_DEV_ERROR_PREVIEW=1 opens the error preview panel."""
+        try:
+            from . import error_preview
+
+            if error_preview.enabled():
+                error_preview.open_later(window)
+        except Exception as exc:
+            _report_startup_exception("Could not open the error preview", exc)
 
     @staticmethod
     def _window_was_present(window, windows) -> bool:

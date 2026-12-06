@@ -559,13 +559,17 @@ class DirectConnectUI:
         elif joinable_with_warning(probe):
             self._show_confirm(probe)
         elif probe.status == dc.PROBE_MODS_BLOCKED:
-            code = mods_blocked_code(probe)
-            error_codes.log_error(code, f"Direct Connect {probe.ip}:{probe.gport}: {mods_blocked_message(probe)}")
-            self._show("error", "Cannot Join This Server",
-                       error_codes.with_code(mods_blocked_message(probe), code),
-                       [("CLOSE", self.close, True)], detail=probe.name or address)
+            self._show_mods_blocked(probe)
         else:
             self._show_confirm(probe)
+
+    def _show_mods_blocked(self, probe: dc.ServerProbe) -> None:
+        code = mods_blocked_code(probe)
+        error_codes.log_error(code, f"Direct Connect {probe.ip}:{probe.gport}: {mods_blocked_message(probe)}")
+        self._show("error", "Cannot Join This Server",
+                   error_codes.with_code(mods_blocked_message(probe), code),
+                   [("CLOSE", self.close, True)],
+                   detail=probe.name or _server_key(probe.ip, probe.gport))
 
     def _show_confirm(self, probe: dc.ServerProbe) -> None:
         mods = len(probe.verdict.mods) if probe.verdict is not None else 0

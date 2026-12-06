@@ -16,6 +16,11 @@ user name. It does contain the addresses of servers you used.
 Codes are never reused. The tests in `tests/test_error_codes_catalogue.py`
 keep this page and `src/dzll_launcher/error_codes.py` in step.
 
+For developers: start DZLL with `DZLL_DEV_ERROR_PREVIEW=1` to step through
+every message where users see it (`src/dzll_launcher/error_preview.py`). The
+preview only displays messages; it never joins, downloads or changes saved
+data. Every new code needs a preview (`tests/test_error_preview.py`).
+
 | Range | Area |
 |---|---|
 | E01xx | Startup and configuration |
