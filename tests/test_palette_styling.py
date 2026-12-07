@@ -253,7 +253,11 @@ def test_normal_search_focus_is_neutral_and_mod_focus_is_teal():
 def test_dropdown_closed_states_explicitly_suppress_theme_blue_fill():
     css = app_css()
     assert ".dzll-app-root dropdown.dzll-dropdown > button" in css
-    assert ".dzll-app-root dropdown.dzll-dropdown:focus > button" in css
+    # Startup focus must not tint the closed dropdown: it stays the same
+    # colour as the sidebar's Region Filters button. Hover still tints it.
+    assert "dropdown.dzll-dropdown:focus > button" not in css
+    assert "dropdown.dzll-dropdown:focus-within > button" not in css
+    assert ".dzll-app-root dropdown.dzll-dropdown > button:hover {" in css
     assert ".dzll-app-root dropdown.dzll-dropdown > button:checked" in css
     assert ".dzll-app-root dropdown.dzll-dropdown > button:selected" in css
     assert css.count("background-image: none;") >= 5

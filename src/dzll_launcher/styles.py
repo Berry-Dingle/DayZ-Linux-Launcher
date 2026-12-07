@@ -296,9 +296,7 @@ def get_app_css(
         .dzll-app-root dropdown > button:hover,
         .dzll-app-root dropdown:hover > button,
         .dzll-app-root menubutton > button:hover,
-        .dzll-app-root dropdown.dzll-dropdown > button:hover,
-        .dzll-app-root dropdown.dzll-dropdown:focus > button,
-        .dzll-app-root dropdown.dzll-dropdown:focus-within > button {{
+        .dzll-app-root dropdown.dzll-dropdown > button:hover {{
           background: @dzll_control_hover;
           background-color: @dzll_control_hover;
           background-image: none;
