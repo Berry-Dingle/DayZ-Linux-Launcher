@@ -30,7 +30,7 @@ data. Every new code needs a preview (`tests/test_error_preview.py`).
 | E05xx | Game launch |
 | E06xx | Server Companion |
 | E07xx | Updates |
-| E09xx | Unexpected errors (reserved) |
+| E09xx | Unexpected errors |
 
 ## E01xx: Startup and configuration
 
@@ -117,7 +117,101 @@ for a Join, a background download or the Mod Manager.
 - **Try:** try again, and report it with the log file.
 - **Source:** `steam_ugc_backend.py`, `_run_ugc_native_steam_preflight` (reason `no_probe_item`).
 
+### DZLL-E0208: Steam helper failed
+
+- **Means:** DZLL's small Steam helper program could not work with Steam
+  while checking or downloading mods.
+- **Try:** make sure Steam is running and you are logged in, then try again.
+  If it keeps happening, report it with the log file, which has the helper's
+  own error.
+- **Source:** `join_prepare.py`, `prepare_required_mods` (`UGCSessionError`).
+
+### DZLL-E0209: Steam library not compatible
+
+- **Means:** the Steam library on this system does not have what DZLL's
+  helper needs (helper error `missing_symbols`).
+- **Try:** update Steam and DZLL, then try again.
+- **Source:** `join_prepare.py`, `prepare_required_mods` (`UGCSessionError.helper_code`).
+
 ## E03xx: Mod downloads for Join
+
+### DZLL-E0301: Steam did not report every required mod
+
+- **Means:** Steam did not tell DZLL the state of every mod the server needs.
+- **Try:** try Join again in a moment. The log lists the mods.
+- **Source:** `join_prepare.py`, `prepare_required_mods`.
+
+### DZLL-E0302: Required mods not installed
+
+- **Means:** the server needs mods that are not installed, and Auto-install
+  Missing Mods is turned off.
+- **Try:** turn on Auto-install Missing Mods in Settings, or subscribe to the
+  mods in Steam. The log lists the mods.
+- **Source:** `join_prepare.py`, `prepare_required_mods`.
+
+### DZLL-E0303: Not enough disk space for mods
+
+- **Means:** the drive with your Steam Workshop folder has less than 5 GB
+  free.
+- **Try:** free some space on that drive, then try again.
+- **Source:** `join_prepare.py`, `prepare_required_mods`.
+
+### DZLL-E0304: Mod download failed
+
+- **Means:** Steam could not download one or more required mods. The message
+  may start with Steam's own reason.
+- **Try:** check Steam's Downloads page and your free disk space, then try
+  again.
+- **Source:** `join_prepare.py`, `prepare_required_mods`; `download_watchdog.py`, `timeout_message` (fallback).
+
+### DZLL-E0305: Mod updates did not finish
+
+- **Means:** after downloading, Steam still reports some required mods as
+  outdated or unfinished.
+- **Try:** open Steam's Downloads page, let the updates finish, then try Join
+  again.
+- **Source:** `join_prepare.py`, `prepare_required_mods` (terminal check).
+
+### DZLL-E0306: Mods missing after download
+
+- **Means:** Steam finished, but some required mods are still missing from
+  the Workshop folder.
+- **Try:** try Join again. If it repeats, use Repair in Mod Manager. The log
+  lists the mods.
+- **Source:** `join_prepare.py`, `prepare_required_mods`.
+
+### DZLL-E0307: Mod links could not be created
+
+- **Means:** DZLL could not link the server's mods into the DayZ folder.
+- **Try:** check that the DayZ folder is writable, then try again. The log
+  has the details.
+- **Source:** `join_prepare.py`, `join_prepare_and_launch`.
+
+### DZLL-E0308: Mod files not usable
+
+- **Means:** a required mod's files are missing or unreadable just before
+  launch.
+- **Try:** use Repair in Mod Manager for the mods named in the log, then try
+  again.
+- **Source:** `join_prepare.py`, `join_prepare_and_launch`.
+
+### DZLL-E0310: Steam preparation blocked
+
+- **Means:** DZLL could not confirm that its Steam helper closed, so new Steam
+  work (Join downloads, background downloads, Mod Manager) is paused to keep
+  your mods safe.
+- **Try:** wait a moment; it normally clears by itself. If it does not,
+  restart DZLL.
+- **Source:** `window.py` (Join, background preparation), `mods_ui.py`
+  (repair); `PreparationOperationGate.blocked_reap_failure`.
+
+### DZLL-E0311: Steam helper could not be tracked
+
+- **Means:** after a repair, DZLL could not safely record that its Steam
+  helper might still be running, so Steam preparation stays unavailable.
+- **Try:** restart DZLL.
+- **Source:** `mods_ui.py`, repair completion.
+
 
 ### DZLL-E0320: Mod download stalled
 
@@ -479,3 +573,14 @@ for a Join, a background download or the Mod Manager.
 - **Try:** copy the command shown and run it in a terminal to see the error.
   The details file path is shown on the card.
 - **Source:** `update_ui.py`, `show_result`.
+
+## E09xx: Unexpected errors
+
+### DZLL-E0901: Unexpected error while preparing mods
+
+- **Means:** something DZLL did not expect went wrong while preparing a Join
+  or a background download.
+- **Try:** try again. If it keeps happening, report it with the log file,
+  which has the technical details.
+- **Source:** `join_prepare.py`, `_unexpected_preparation_error`;
+  `window.py`, `unexpected_join_error_text`.

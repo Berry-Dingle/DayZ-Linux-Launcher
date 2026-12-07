@@ -11,6 +11,7 @@ from enum import Enum
 from .ui_row import attach_pointer_cursor
 from gi.repository import Gtk, GLib, Pango
 
+from . import error_codes
 from .config import CACHE_DIR
 from .settings import autodetect_workshop_dir, save_settings
 from .steam_ugc_backend import delete_ugc_mod_local_files_after_unsubscribe
@@ -2392,8 +2393,11 @@ class ModsManagerOverlay:
             if lease is None:
                 self._set_mod_operation_pending(False)
                 message = (
-                    "Steam mod operations are blocked until DZLL confirms its "
-                    "previous UGC helper exited."
+                    error_codes.with_code_suffix(
+                        "Steam mod operations are blocked until DZLL confirms its "
+                        "previous Steam helper exited.",
+                        error_codes.E0310,
+                    )
                     if gate.blocked_reap_failure
                     else "Another Steam mod operation is already running."
                 )
@@ -2442,9 +2446,9 @@ class ModsManagerOverlay:
                         if exc.helper_process_may_be_alive
                         else "ugc_helper_reader_cleanup_failed"
                     ),
-                    "error": (
-                        "Steam preparation could not shut down cleanly. "
-                        f"Repair failed: {exc}"
+                    "error": error_codes.with_code_suffix(
+                        "Steam preparation could not shut down cleanly, so the repair failed.",
+                        error_codes.E0310,
                     ),
                     "not_installed": True,
                     "_ugc_helper_reap_error": exc,
@@ -2550,16 +2554,19 @@ class ModsManagerOverlay:
                 blocked = self._block_repair_lease(generation, reap_error)
                 if blocked:
                     result = dict(result)
-                    result["error"] = (
+                    error_codes.log_error(error_codes.E0310, f"Mod Manager repair: {reap_error}")
+                    result["error"] = error_codes.with_code_suffix(
                         "Steam preparation could not shut down cleanly. Repair "
-                        "failed and further Steam preparation is temporarily "
-                        f"blocked: {reap_error}"
+                        "failed and further Steam preparation is temporarily blocked.",
+                        error_codes.E0310,
                     )
                 else:
                     result = dict(result)
-                    result["error"] = (
+                    error_codes.log_error(error_codes.E0311, f"Mod Manager repair: {reap_error}")
+                    result["error"] = error_codes.with_code_suffix(
                         "Steam helper ownership could not be registered safely. "
-                        "Repair failed and Steam preparation remains unavailable."
+                        "Repair failed and Steam preparation remains unavailable.",
+                        error_codes.E0311,
                     )
             else:
                 self._release_repair_lease(expected_generation=generation)

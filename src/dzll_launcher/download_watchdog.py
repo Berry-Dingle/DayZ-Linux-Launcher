@@ -409,7 +409,7 @@ def timeout_message(
             "Join again.",
             error_codes.E0322,
         )
-    return "Mod download failed"
+    return error_codes.with_code_suffix("Mod download failed", error_codes.E0304)
 
 
 def waiting_detail(verdict: WatchdogVerdict) -> str:

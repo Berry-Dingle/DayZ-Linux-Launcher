@@ -14,6 +14,7 @@ Rules:
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass
 
 logger = logging.getLogger(__name__)
@@ -50,6 +51,18 @@ E0204 = _code("0204", "Steam could not be started")
 E0205 = _code("0205", "Steam did not become ready")
 E0206 = _code("0206", "Steam could not be checked")
 E0207 = _code("0207", "No mod to check Steam with")
+E0208 = _code("0208", "Steam helper failed")
+E0209 = _code("0209", "Steam library not compatible")
+E0301 = _code("0301", "Steam did not report every required mod")
+E0302 = _code("0302", "Required mods not installed")
+E0303 = _code("0303", "Not enough disk space for mods")
+E0304 = _code("0304", "Mod download failed")
+E0305 = _code("0305", "Mod updates did not finish")
+E0306 = _code("0306", "Mods missing after download")
+E0307 = _code("0307", "Mod links could not be created")
+E0308 = _code("0308", "Mod files not usable")
+E0310 = _code("0310", "Steam preparation blocked")
+E0311 = _code("0311", "Steam helper could not be tracked")
 E0320 = _code("0320", "Mod download stalled")
 E0321 = _code("0321", "Mod download took too long")
 E0322 = _code("0322", "Steam did not start the mod download")
@@ -109,6 +122,8 @@ E0710 = _code("0710", "Update changed before install")
 E0711 = _code("0711", "System could not approve the update install")
 E0712 = _code("0712", "Package manager reported an error")
 
+E0901 = _code("0901", "Unexpected error while preparing mods")
+
 
 def code_line(code: str) -> str:
     return f"Error code: {code}"
@@ -118,6 +133,13 @@ def with_code(text: str, code: str) -> str:
     """``text`` with the code on its own last line (dialogs and cards)."""
     text = str(text or "").rstrip()
     return f"{text}\n\n{code_line(code)}" if text else code_line(code)
+
+
+def ensure_code_suffix(text: str, code: str) -> str:
+    """Append ``code`` unless the text already ends with a DZLL code."""
+    if re.search(r"\(DZLL-E\d{4}\)\s*$", str(text or "")):
+        return str(text)
+    return with_code_suffix(text, code)
 
 
 def with_code_suffix(text: str, code: str) -> str:

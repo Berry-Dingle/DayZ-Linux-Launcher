@@ -307,6 +307,51 @@ def _join_steam_readiness(reason: str, text_name: str, code: str, module: str = 
     return show
 
 
+def _join_text(text_name: str, code: str, where: str = "Join popup"):
+    """A Join preparation failure text from join_prepare, with its code."""
+    def show(win) -> Shown:
+        from . import join_prepare
+
+        text = error_codes.with_code_suffix(getattr(join_prepare, text_name), code)
+        return _stand_in(win, where, "", text)
+    return show
+
+
+def _join_low_disk(win) -> Shown:
+    from . import join_prepare
+
+    return _stand_in(win, "Join popup", "", join_prepare.low_disk_space_text(3.2))
+
+
+def _join_helper_failure(helper_code: str):
+    def show(win) -> Shown:
+        from . import join_prepare
+        from .steam_ugc_backend import UGCSessionError
+
+        exc = UGCSessionError(PREVIEW_DETAIL, helper_code=helper_code)
+        return _stand_in(win, "Join popup", "", join_prepare._unexpected_preparation_error(exc, False))
+    return show
+
+
+def _join_unexpected(win) -> Shown:
+    from . import window as window_module
+
+    text = window_module.unexpected_join_error_text("error preview", RuntimeError(PREVIEW_DETAIL))
+    return _stand_in(win, "Join popup", "", text)
+
+
+def _reap_blocked(win) -> Shown:
+    from . import window as window_module
+
+    return _stand_in(win, "Join button status (Server Companion panel)", "",
+                     window_module.REAP_BLOCKED_TEXT)
+
+
+def _reap_untracked(win) -> Shown:
+    return _stand_in(win, "Mod Manager repair result", "", error_codes.with_code_suffix(
+        REAP_UNTRACKED_TEXT, error_codes.E0311))
+
+
 def _join_launch(error_kind: str):
     def show(win) -> Shown:
         from . import window as window_module
@@ -475,6 +520,12 @@ TRANSFER_TEXTS = (
 # join_prepare.join_prepare_and_launch, readiness failure.
 JOIN_READINESS_PREFIX = "DZLL could not check mods with Steam for "
 
+# mods_ui repair completion (E0311).
+REAP_UNTRACKED_TEXT = (
+    "Steam helper ownership could not be registered safely. "
+    "Repair failed and Steam preparation remains unavailable."
+)
+
 UPDATE_TEXTS = (
     (E.E0702, "This release has no package for your system."),
     (E.E0703, "This release is not signed."),
@@ -516,6 +567,18 @@ def _build_previews() -> tuple[Preview, ...]:
             "steam_process_check_failed", "STEAM_CHECK_FAILED_TEXT", E.E0206)),
         Preview(E.E0207, "Join popup", _join_steam_readiness(
             "no_probe_item", "NO_PROBE_ITEM_TEXT", E.E0207)),
+        Preview(E.E0208, "Join popup", _join_helper_failure("steam_init_failed")),
+        Preview(E.E0209, "Join popup", _join_helper_failure("missing_symbols")),
+        Preview(E.E0301, "Join popup", _join_text("MOD_STATE_INCOMPLETE_TEXT", E.E0301)),
+        Preview(E.E0302, "Join popup", _join_text("MODS_NOT_INSTALLED_TEXT", E.E0302)),
+        Preview(E.E0303, "Join popup", _join_low_disk),
+        Preview(E.E0304, "Join popup", _join_text("MOD_DOWNLOAD_FAILED_TEXT", E.E0304)),
+        Preview(E.E0305, "Join popup", _join_text("TERMINAL_FAILURE_TEXT", E.E0305)),
+        Preview(E.E0306, "Join popup", _join_text("MODS_MISSING_AFTER_TEXT", E.E0306)),
+        Preview(E.E0307, "Join popup", _join_text("MOD_LINKS_FAILED_TEXT", E.E0307)),
+        Preview(E.E0308, "Join popup", _join_text("MOD_FILES_INVALID_TEXT", E.E0308)),
+        Preview(E.E0310, "Join button status", _reap_blocked),
+        Preview(E.E0311, "Mod Manager", _reap_untracked),
         Preview(E.E0320, "Join popup", _join_watchdog("stalled")),
         Preview(E.E0321, "Join popup", _join_watchdog(
             "cap_reached", known_total_bytes=12_000_000_000, rate_bps=2_500_000.0)),
@@ -555,6 +618,7 @@ def _build_previews() -> tuple[Preview, ...]:
         Preview(E.E0701, "Settings", _update_check),
         Preview(E.E0710, "Update card", _update_result("FILE_CHANGED")),
         Preview(E.E0711, "Update card", _update_result("NO_AGENT")),
+        Preview(E.E0901, "Join popup", _join_unexpected),
         Preview(E.E0712, "Update card", _update_result(
             "FAILED", log=str(Path.home() / ".cache/dzll/updates/install.log"))),
     ]

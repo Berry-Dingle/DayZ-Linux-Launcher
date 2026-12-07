@@ -494,6 +494,20 @@ WATCHER_TIMEOUT_TEXT = error_codes.with_code_suffix(
 )
 
 
+REAP_BLOCKED_TEXT = error_codes.with_code_suffix(
+    "Steam preparation is temporarily blocked until helper shutdown is confirmed.",
+    error_codes.E0310,
+)
+
+
+def unexpected_join_error_text(context: str, exc: BaseException) -> str:
+    """Log an unexpected Join failure (E0901) and return plain user text."""
+    from .join_prepare import UNEXPECTED_PREPARATION_TEXT
+
+    error_codes.log_error(error_codes.E0901, context, exc=exc)
+    return error_codes.with_code_suffix(UNEXPECTED_PREPARATION_TEXT, error_codes.E0901)
+
+
 def join_launch_error_text(error_kind: str) -> tuple[str, str]:
     """The code and status text for a launch request Steam did not take."""
     if str(error_kind or "") == "popen":
@@ -10129,8 +10143,10 @@ class DZLLWindow(Gtk.ApplicationWindow):
             exc_info=(type(error), error, error.__traceback__),
         )
         if isinstance(error, UGCHelperReapError):
-            message = (
-                "Steam preparation could not shut down cleanly. Join was aborted."
+            error_codes.log_error(error_codes.E0310, f"Join {int(attempt_id)}: {error}")
+            message = error_codes.with_code_suffix(
+                "Steam preparation could not shut down cleanly. Join was aborted.",
+                error_codes.E0310,
             )
             if error.primary_error:
                 message = f"{error.primary_error} {message}"
@@ -10146,7 +10162,7 @@ class DZLLWindow(Gtk.ApplicationWindow):
                 DZLLWindow._release_join_preparation_lease(self, attempt_id)
         else:
             DZLLWindow._release_join_preparation_lease(self, attempt_id)
-            message = "Join preparation failed unexpectedly. Please try again."
+            message = unexpected_join_error_text(f"Join {int(attempt_id)} worker", error)
         try:
             self.GLib.idle_add(
                 self._handle_join_worker_exception,
@@ -10971,9 +10987,10 @@ class DZLLWindow(Gtk.ApplicationWindow):
         if shared_join_preparation_state(self) == "blocked_reap_failure":
             return {
                 "icon_name": "dialog-error-symbolic",
-                "tooltip": (
+                "tooltip": error_codes.with_code_suffix(
                     "Join unavailable because Steam preparation did not shut "
-                    "down cleanly"
+                    "down cleanly",
+                    error_codes.E0310,
                 ),
                 "css_class": "dzll-join-blocked",
             }
@@ -11184,8 +11201,11 @@ class DZLLWindow(Gtk.ApplicationWindow):
             "Steam preparation is temporarily blocked"
         )
         self.background_prepare_detail_label.set_text(
-            "DZLL could not confirm that its Steam UGC helper exited. "
-            "No new Steam preparation will start until safe shutdown is confirmed."
+            error_codes.with_code_suffix(
+                "DZLL could not confirm that its Steam helper exited. "
+                "No new Steam preparation will start until safe shutdown is confirmed.",
+                error_codes.E0310,
+            )
         )
         pending_count = len(snapshot.pending)
         self.background_prepare_queue_label.set_text(
@@ -11285,13 +11305,14 @@ class DZLLWindow(Gtk.ApplicationWindow):
                     outcome = PreparationOutcome(
                         PreparationStatus.FAILED,
                         reason="ugc_helper_failure_to_reap",
-                        error=(
-                            "DZLL could not confirm that its Steam UGC helper exited. "
-                            "Preparation remains blocked to prevent overlapping Steam "
-                            f"API work: {exc}"
+                        error=error_codes.with_code_suffix(
+                            "DZLL could not confirm that its Steam helper exited. "
+                            "Preparation remains blocked to prevent overlapping Steam work.",
+                            error_codes.E0310,
                         ),
                         backend="steam_client",
                     )
+                    error_codes.log_error(error_codes.E0310, f"background preparation: {exc}")
                     presenter.on_terminal(outcome)
                     if exc.helper_process_may_be_alive:
                         transition = queue.finish_blocked_reap_failure(
@@ -11656,7 +11677,7 @@ class DZLLWindow(Gtk.ApplicationWindow):
                 traceback.print_exc()
                 settle(BackgroundConsentResult(
                     BackgroundConsentStatus.ERROR,
-                    f"Could not obtain Steam start permission for {server_label}: {exc}",
+                    unexpected_join_error_text(f"Steam start permission for {server_label}", exc),
                 ))
             finally:
                 if not completed.is_set():
@@ -11973,10 +11994,7 @@ class DZLLWindow(Gtk.ApplicationWindow):
                 message = "Join already in progress…"
             elif shared_join_preparation_state(self) == "blocked_reap_failure":
                 reason = preparation_operation_gate(self).blocked_reason
-                message = (
-                    "Steam preparation is temporarily blocked until helper "
-                    "shutdown is confirmed."
-                )
+                message = REAP_BLOCKED_TEXT
                 if reason:
                     logger.warning("Blocked Join request: %s", reason)
             else:
@@ -11988,8 +12006,7 @@ class DZLLWindow(Gtk.ApplicationWindow):
         join_lease = gate.try_acquire("foreground_join")
         if join_lease is None:
             message = (
-                "Steam preparation is temporarily blocked until helper "
-                "shutdown is confirmed."
+                REAP_BLOCKED_TEXT
                 if gate.blocked_reap_failure
                 else "Mod preparation already in progress…"
             )
@@ -12019,7 +12036,7 @@ class DZLLWindow(Gtk.ApplicationWindow):
         except Exception as exc:
             logger.exception("Join %d Steam consent failed", int(attempt_id))
             self._show_join_preparation_error(
-                attempt_id, f"Could not obtain Steam start permission: {exc}",
+                attempt_id, unexpected_join_error_text("Join Steam start permission", exc),
             )
             self._cleanup_join_attempt(attempt_id, "Steam start consent exception")
             self._release_join_preparation_lease(attempt_id)
@@ -12050,7 +12067,9 @@ class DZLLWindow(Gtk.ApplicationWindow):
             logger.debug("Join total mods after extras: %d", len(mods))
             self._join_log(attempt_id, "required mods resolved", count=len(mods))
         except Exception as exc:
-            self._show_join_preparation_error(attempt_id, f"Could not prepare required mod list: {exc}")
+            self._show_join_preparation_error(
+                attempt_id, unexpected_join_error_text("Join required mod list", exc),
+            )
             self._cleanup_join_attempt(attempt_id, "required mod resolution failure")
             self._release_join_preparation_lease(attempt_id)
             return
@@ -12075,7 +12094,7 @@ class DZLLWindow(Gtk.ApplicationWindow):
             auto_install_missing = runtime["auto_install_missing"]
         except Exception as exc:
             self._show_join_preparation_error(
-                attempt_id, f"Could not resolve Join preparation settings: {exc}",
+                attempt_id, unexpected_join_error_text("Join preparation settings", exc),
             )
             self._cleanup_join_attempt(attempt_id, "Join runtime resolution failure")
             self._release_join_preparation_lease(attempt_id)
@@ -12105,7 +12124,9 @@ class DZLLWindow(Gtk.ApplicationWindow):
             )
             self._join_log(attempt_id, "worker submitted")
         except Exception as exc:
-            self._show_join_preparation_error(attempt_id, f"Could not start Join preparation: {exc}")
+            self._show_join_preparation_error(
+                attempt_id, unexpected_join_error_text("Join worker submission", exc),
+            )
             self._cleanup_join_attempt(attempt_id, "worker submission failure")
             self._release_join_preparation_lease(attempt_id)
 

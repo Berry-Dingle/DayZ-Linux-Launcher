@@ -22,6 +22,7 @@ from .steam_ugc_backend import (
     _strict_cleanup_workshop_item_ids,
     CooperativeUGCSession,
     UGCHelperReapError,
+    UGCSessionError,
     activate_ugc_session,
     cleanup_cancelled_ugc_subscriptions,
     deactivate_ugc_session,
@@ -121,6 +122,76 @@ def _refresh_effective_workshop_dir_after_backend(current_workshop_dir, mods):
             logger.debug("Post-backend workshop path comparison failed: %s", e)
 
     return current
+
+
+# User-facing Join preparation failures (shared with the dev error preview).
+TERMINAL_FAILURE_TEXT = (
+    "Required mod updates could not be completed. Steam still reports "
+    "one or more required mods as outdated or unfinished. Open Steam "
+    "Downloads, allow the updates to finish, then try Join again."
+)
+MOD_STATE_INCOMPLETE_TEXT = (
+    "Steam did not report the state of every required mod. Try Join again in a moment."
+)
+MODS_NOT_INSTALLED_TEXT = (
+    "This server needs mods that are not installed, and Auto-install Missing Mods "
+    "is turned off. Turn it on in Settings, or subscribe to the mods in Steam."
+)
+MOD_DOWNLOAD_FAILED_TEXT = (
+    "Steam could not download the required mods. Check Steam's Downloads page and "
+    "your free disk space, then try again."
+)
+MODS_MISSING_AFTER_TEXT = (
+    "Required mods still missing after install. Try Join again, and use Repair in "
+    "Mod Manager if it happens again."
+)
+MOD_LINKS_FAILED_TEXT = (
+    "DZLL could not link the server's mods into the DayZ folder. Check that the "
+    "DayZ folder is writable, then try again."
+)
+MOD_FILES_INVALID_TEXT = (
+    "Some required mod files are missing or unreadable. Use Repair in Mod Manager, "
+    "then try again."
+)
+STEAM_HELPER_FAILED_TEXT = (
+    "DZLL's Steam helper could not work with Steam. Make sure Steam is running "
+    "and you are logged in, then try again."
+)
+STEAM_LIBRARY_INCOMPATIBLE_TEXT = (
+    "DZLL could not use the Steam library on this system. Update Steam and DZLL, "
+    "then try again."
+)
+UNEXPECTED_PREPARATION_TEXT = (
+    "Mod preparation failed unexpectedly. Try again, and report this if it happens again."
+)
+
+
+def low_disk_space_text(free_gb: float) -> str:
+    return error_codes.with_code_suffix(
+        f"Not enough free disk space for mods: {free_gb:.1f} GB free on the Workshop "
+        "drive, and DZLL needs at least 5 GB. Free some space, then try again.",
+        error_codes.E0303,
+    )
+
+
+def _unexpected_preparation_error(exc: BaseException, cancelled: bool) -> str:
+    """User text for an exception that ended preparation.
+
+    Messages DZLL raised on purpose already carry a code, and cancels keep
+    their wording; anything else is unexpected: log it, show plain text.
+    """
+    text = str(exc)
+    if cancelled or "(DZLL-E" in text:
+        return text
+    if isinstance(exc, UGCSessionError):
+        if getattr(exc, "helper_code", "") == "missing_symbols":
+            code, user_text = error_codes.E0209, STEAM_LIBRARY_INCOMPATIBLE_TEXT
+        else:
+            code, user_text = error_codes.E0208, STEAM_HELPER_FAILED_TEXT
+        error_codes.log_error(code, f"Steam helper: {text}")
+        return error_codes.with_code_suffix(user_text, code)
+    error_codes.log_error(error_codes.E0901, "mod preparation", exc=exc)
+    return error_codes.with_code_suffix(UNEXPECTED_PREPARATION_TEXT, error_codes.E0901)
 
 
 def prepare_required_mods(win, mods, workshop_dir, mod_management_enabled,
@@ -374,8 +445,12 @@ def prepare_required_mods(win, mods, workshop_dir, mod_management_enabled,
                 )
                 if operation_cancel_event.is_set():
                     raise RuntimeError("Steam UGC state check cancelled.")
+                error_codes.log_error(
+                    error_codes.E0301,
+                    f"UGC state received for {len(ugc_state)} of {len(required_ids)} required mods",
+                )
                 raise RuntimeError(
-                    "Could not obtain Steam UGC state for required mod(s)."
+                    error_codes.with_code_suffix(MOD_STATE_INCOMPLETE_TEXT, error_codes.E0301)
                 )
             blocked_missing = []
             blocked_unknown = []
@@ -433,15 +508,19 @@ def prepare_required_mods(win, mods, workshop_dir, mod_management_enabled,
 
             if blocked_unknown:
                 ok = False
-                err_msg = (
-                    "Could not verify Steam UGC readiness for required mod(s): "
-                    f"{blocked_unknown}"
+                error_codes.log_error(
+                    error_codes.E0301, f"UGC readiness unknown for {blocked_unknown}"
+                )
+                err_msg = error_codes.with_code_suffix(
+                    MOD_STATE_INCOMPLETE_TEXT, error_codes.E0301
                 )
             elif blocked_missing:
                 ok = False
-                err_msg = (
-                    "Required Steam UGC mod(s) are not installed and auto-install is disabled: "
-                    f"{blocked_missing}"
+                error_codes.log_error(
+                    error_codes.E0302, f"auto-install off; missing {blocked_missing}"
+                )
+                err_msg = error_codes.with_code_suffix(
+                    MODS_NOT_INSTALLED_TEXT, error_codes.E0302
                 )
             elif steam_client_work_ids:
                 download_ids = steam_client_work_ids
@@ -534,7 +613,8 @@ def prepare_required_mods(win, mods, workshop_dir, mod_management_enabled,
                 free_gb = free_b / (1024 ** 3)
                 if free_gb < 5.0:
                     ok = False
-                    err_msg = f"Not enough free disk space in workshop drive ({free_gb:.1f} GB free)."
+                    err_msg = low_disk_space_text(free_gb)
+                    error_codes.log_error(error_codes.E0303, f"{free_gb:.1f} GB free")
                     if manage_join_presentation:
                         def _ui_show_low_disk_error():
                             win._steam_ugc_render_status(err_msg, error=True)
@@ -624,7 +704,13 @@ def prepare_required_mods(win, mods, workshop_dir, mod_management_enabled,
                 if bool(operation_cancel_event.is_set()):
                     err_msg = "Mod download cancelled"
                 elif not err_msg:
-                    err_msg = backend_error[0] or "Mod download failed"
+                    backend_text = backend_error[0]
+                    if not backend_text or backend_text == "Mod download failed":
+                        backend_text = MOD_DOWNLOAD_FAILED_TEXT
+                    error_codes.log_error(
+                        error_codes.E0304, f"backend error: {backend_error[0] or 'none'}"
+                    )
+                    err_msg = error_codes.ensure_code_suffix(backend_text, error_codes.E0304)
 
                 try:
                     if manage_join_presence and getattr(win, "_discord", None):
@@ -648,10 +734,8 @@ def prepare_required_mods(win, mods, workshop_dir, mod_management_enabled,
             )
 
             if mod_management_enabled:
-                terminal_failure_message = (
-                    "Required mod updates could not be completed. Steam still reports "
-                    "one or more required mods as outdated or unfinished. Open Steam "
-                    "Downloads, allow the updates to finish, then try Join again."
+                terminal_failure_message = error_codes.with_code_suffix(
+                    TERMINAL_FAILURE_TEXT, error_codes.E0305
                 )
 
                 def validate_terminal_ugc(phase):
@@ -817,7 +901,13 @@ def prepare_required_mods(win, mods, workshop_dir, mod_management_enabled,
 
                 if missing_after:
                     ok = False
-                    err_msg = f"Required mods still missing after install: {[mid for mid, _ in missing_after]}"
+                    error_codes.log_error(
+                        error_codes.E0306,
+                        f"missing after install: {[mid for mid, _ in missing_after]}",
+                    )
+                    err_msg = error_codes.with_code_suffix(
+                        MODS_MISSING_AFTER_TEXT, error_codes.E0306
+                    )
 
     except UGCHelperReapError as exc:
         helper_reap_error = exc
@@ -832,7 +922,7 @@ def prepare_required_mods(win, mods, workshop_dir, mod_management_enabled,
             )
             traceback.print_exc()
         ok = False
-        err_msg = str(e)
+        err_msg = _unexpected_preparation_error(e, operation_cancel_event.is_set())
 
     ugc_shutdown_confirmed = False
     if ugc_session is not None:
@@ -1015,7 +1105,12 @@ def join_prepare_and_launch(win, obj, mods, workshop_dir, proton_prefix,
                 selected_paths = link_info.get("selected_paths", [])
                 if len(selected_paths) < len(mods_for_launch):
                     ok = False
-                    err_msg = "Failed to create all watch-folder symlinks"
+                    error_codes.log_error(
+                        error_codes.E0307, f"symlink errors: {link_info.get('errors')}"
+                    )
+                    err_msg = error_codes.with_code_suffix(
+                        MOD_LINKS_FAILED_TEXT, error_codes.E0307
+                    )
                 else:
                     logger.warning("Join symlink warnings: %s", link_info.get("errors"))
 
@@ -1028,7 +1123,12 @@ def join_prepare_and_launch(win, obj, mods, workshop_dir, proton_prefix,
                     for line in validation_errors:
                         logger.error("Invalid mod path before launch: %s", line)
                     ok = False
-                    err_msg = "Invalid required mod path(s) before launch: " + "; ".join(validation_errors)
+                    error_codes.log_error(
+                        error_codes.E0308, "; ".join(validation_errors)
+                    )
+                    err_msg = error_codes.with_code_suffix(
+                        MOD_FILES_INVALID_TEXT, error_codes.E0308
+                    )
 
             if continuation_cancelled():
                 ok = False
@@ -1088,7 +1188,7 @@ def join_prepare_and_launch(win, obj, mods, workshop_dir, proton_prefix,
                         )
     except Exception as e:
         ok = False
-        err_msg = str(e)
+        err_msg = _unexpected_preparation_error(e, continuation_cancelled())
 
     def after():
         if attempt_id and not win._join_attempt_is_active(attempt_id):

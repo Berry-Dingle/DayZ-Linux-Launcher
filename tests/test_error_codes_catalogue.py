@@ -26,6 +26,18 @@ ISSUED = {
     "DZLL-E0205": "Steam did not become ready",
     "DZLL-E0206": "Steam could not be checked",
     "DZLL-E0207": "No mod to check Steam with",
+    "DZLL-E0208": "Steam helper failed",
+    "DZLL-E0209": "Steam library not compatible",
+    "DZLL-E0301": "Steam did not report every required mod",
+    "DZLL-E0302": "Required mods not installed",
+    "DZLL-E0303": "Not enough disk space for mods",
+    "DZLL-E0304": "Mod download failed",
+    "DZLL-E0305": "Mod updates did not finish",
+    "DZLL-E0306": "Mods missing after download",
+    "DZLL-E0307": "Mod links could not be created",
+    "DZLL-E0308": "Mod files not usable",
+    "DZLL-E0310": "Steam preparation blocked",
+    "DZLL-E0311": "Steam helper could not be tracked",
     "DZLL-E0320": "Mod download stalled",
     "DZLL-E0321": "Mod download took too long",
     "DZLL-E0322": "Steam did not start the mod download",
@@ -76,6 +88,7 @@ ISSUED = {
     "DZLL-E0710": "Update changed before install",
     "DZLL-E0711": "System could not approve the update install",
     "DZLL-E0712": "Package manager reported an error",
+    "DZLL-E0901": "Unexpected error while preparing mods",
 }
 
 

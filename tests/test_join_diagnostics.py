@@ -557,11 +557,12 @@ def test_cancelled_join_worker_releases_foreground_lease():
     [
         (
             steam_ugc_backend.UGCHelperReapError("helper remained alive"),
-            "Steam preparation could not shut down cleanly. Join was aborted.",
+            "Steam preparation could not shut down cleanly. Join was aborted. (DZLL-E0310)",
         ),
         (
             RuntimeError("unexpected synthetic failure"),
-            "Join preparation failed unexpectedly. Please try again.",
+            "Mod preparation failed unexpectedly. Try again, and report this if it "
+            "happens again. (DZLL-E0901)",
         ),
     ],
 )

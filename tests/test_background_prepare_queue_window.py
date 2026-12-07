@@ -160,6 +160,7 @@ def test_reap_block_has_distinct_join_presentation_and_disables_download():
         "icon_name": "dialog-error-symbolic",
         "tooltip": (
             "Join unavailable because Steam preparation did not shut down cleanly"
+            " (DZLL-E0310)"
         ),
         "css_class": "dzll-join-blocked",
     }

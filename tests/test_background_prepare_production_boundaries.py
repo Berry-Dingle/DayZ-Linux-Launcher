@@ -682,7 +682,9 @@ def test_real_consent_callback_exception_completes_and_logs_traceback(
     result = run_consent(scheduler, host)
     captured = capsys.readouterr()
     assert result.status is BackgroundConsentStatus.ERROR
-    assert "consent exploded" in result.error
+    # Plain text and a code for the user; the exception is in the traceback/log.
+    assert "consent exploded" not in result.error
+    assert result.error.endswith("(DZLL-E0901)")
     assert "Traceback" in captured.err
 
 

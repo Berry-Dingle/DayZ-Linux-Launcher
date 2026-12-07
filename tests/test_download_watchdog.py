@@ -427,4 +427,4 @@ def test_message_fallback_for_unknown_reason():
     from dzll_launcher.download_watchdog import WatchdogVerdict
 
     verdict = WatchdogVerdict(VerdictKind.TIMEOUT, WatchdogPhase.DOWNLOADING)
-    assert timeout_message(verdict) == "Mod download failed"
+    assert timeout_message(verdict) == "Mod download failed (DZLL-E0304)"

@@ -384,7 +384,15 @@ class UGCHelperReapError(RuntimeError):
 
 
 class UGCSessionError(RuntimeError):
-    """Raised when the cooperative helper protocol fails closed."""
+    """Raised when the cooperative helper protocol fails closed.
+
+    ``helper_code`` is the helper's own error code when it reported one
+    (for example ``missing_symbols``); user messages map it to a DZLL code.
+    """
+
+    def __init__(self, message: str = "", *, helper_code: str = ""):
+        super().__init__(message)
+        self.helper_code = str(helper_code or "")
 
 
 def _unconfirmed_helper_reap_error(message: str, proc) -> UGCHelperReapError:
@@ -798,7 +806,8 @@ class CooperativeUGCSession:
                         and isinstance(message, str)):
                     raise UGCSessionError(
                         f"Steam UGC helper startup failed ({code}): "
-                        f"{message if message.strip() else '<no message>'}"
+                        f"{message if message.strip() else '<no message>'}",
+                        helper_code=code.strip(),
                     )
             raise UGCSessionError(
                 f"unexpected Steam UGC startup event: {event_type or '<missing>'}"

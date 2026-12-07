@@ -342,8 +342,10 @@ def test_ugc_backend_failure_or_cancel_never_reaches_symlinks_or_launch(
     assert "preset" not in event_names(win)
     assert "launch" not in event_names(win)
     assert win.launches == 0
-    expected = "Mod download cancelled" if cancelled else "Mod download failed"
+    expected = "Mod download cancelled" if cancelled else join_prepare.MOD_DOWNLOAD_FAILED_TEXT
     assert any(expected in error for error in win.errors)
+    if not cancelled:
+        assert any(error.endswith("(DZLL-E0304)") for error in win.errors)
 
 
 def test_foreground_preset_cancel_stops_before_steam_links_and_launch(monkeypatch):
@@ -753,7 +755,8 @@ def test_shared_preparation_ugc_success_returns_ready(monkeypatch):
 @pytest.mark.parametrize(
     ("cancelled", "status", "message"),
     [
-        (False, PreparationStatus.FAILED, "Mod download failed"),
+        (False, PreparationStatus.FAILED,
+         f"{join_prepare.MOD_DOWNLOAD_FAILED_TEXT} (DZLL-E0304)"),
         (True, PreparationStatus.CANCELLED, "Mod download cancelled"),
     ],
 )
@@ -796,7 +799,8 @@ def test_low_disk_foreground_ugc_failure_is_rendered_and_cannot_launch(monkeypat
         free_bytes=4 * 1024 ** 3,
     )
 
-    message = "Not enough free disk space in workshop drive (4.0 GB free)."
+    message = join_prepare.low_disk_space_text(4.0)
+    assert "4.0 GB free" in message and message.endswith("(DZLL-E0303)")
     assert terminal_outcomes[-1].status is PreparationStatus.FAILED
     assert terminal_outcomes[-1].error == message
     assert win.errors and set(win.errors) == {message}
@@ -828,7 +832,7 @@ def test_ugc_teardown_error_is_secondary_to_operation_or_confirmed_success(
         assert not outcome.error
     else:
         assert outcome.status is PreparationStatus.FAILED
-        assert outcome.error == "Mod download failed"
+        assert outcome.error == f"{join_prepare.MOD_DOWNLOAD_FAILED_TEXT} (DZLL-E0304)"
     assert "shutdown failed" not in str(outcome.error or "").lower()
 
 
@@ -859,7 +863,10 @@ def test_readiness_startup_error_reaches_join_overlay_despite_cleanup_error(
         win, obj, [(101, "Mod 101")], "/unused", "/prefix", "/watch",
         True, True, attempt_id=1,
     )
-    assert diagnostic in win.errors
+    # The helper diagnostic goes to the log; the user sees plain text and a code.
+    expected = f"{join_prepare.STEAM_HELPER_FAILED_TEXT} (DZLL-E0208)"
+    assert expected in win.errors
+    assert all("missing_symbols" not in error for error in win.errors)
     assert all("teardown failure" not in error for error in win.errors)
     assert win.launches == 0
     assert "Secondary cleanup diagnostic" in capsys.readouterr().err
@@ -890,7 +897,7 @@ def test_unconfirmed_reap_retains_primary_startup_error(monkeypatch):
             win, [(101, "Mod 101")], "/unused", True, True,
             operation_id=1, server_name="Synthetic",
         )
-    assert exc_info.value.primary_error == diagnostic
+    assert exc_info.value.primary_error == f"{join_prepare.STEAM_HELPER_FAILED_TEXT} (DZLL-E0208)"
     assert exc_info.value.helper_process_may_be_alive
 
 
@@ -910,7 +917,8 @@ def test_backend_error_reaches_join_overlay_without_changing_failure_or_cancel(
 
     monkeypatch.setattr(CharacterizationHarness, "run_steam_client_install", failed_install)
     win = run_characterized(monkeypatch, backend_ok=False)
-    assert diagnostic in win.errors
+    # The first backend error is kept, with the download-failed code appended.
+    assert f"{diagnostic} (DZLL-E0304)" in win.errors
     assert win.launches == 0
 
     cancelled = run_characterized(monkeypatch, backend_ok=False, cancelled=True)
@@ -1215,7 +1223,7 @@ def test_outer_activation_failure_closes_owned_session_without_clearing_other(
     try:
         _win, outcome = prepare_characterized(monkeypatch)
         assert outcome.status is PreparationStatus.FAILED
-        assert "already active" in str(outcome.error)
+        assert str(outcome.error).endswith("(DZLL-E0208)")
         assert len(registered) == 1
         assert registered[0]._owned_resources_release_confirmed()
         assert registered[0] not in steam_ugc_backend._ACTIVE_UGC_SESSIONS
