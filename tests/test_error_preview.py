@@ -54,6 +54,10 @@ def test_copied_texts_still_match_production():
         assert body in transfer, body
     assert error_preview.JOIN_READINESS_PREFIX in _string_constants("join_prepare.py")
     assert error_preview.REAP_UNTRACKED_TEXT in _string_constants("mods_ui.py")
+    mod_manager = _string_constants("mods_ui.py") | _string_constants("steam_ugc_backend.py")
+    for _code, title, text in error_preview.MOD_MANAGER_TEXTS:
+        assert text in mod_manager, text
+        assert not title or title in mod_manager, title
     update = _string_constants("update_package.py") | _string_constants("update_ui.py")
     for _code, message in error_preview.UPDATE_TEXTS:
         assert message in update, message

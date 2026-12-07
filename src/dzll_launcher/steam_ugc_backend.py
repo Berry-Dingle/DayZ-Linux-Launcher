@@ -2576,7 +2576,8 @@ def repair_ugc_item(
     except UGCHelperReapError:
         raise
     except Exception as exc:
-        return {"ok": False, "id": mid, "reason": "unsubscribe_failed", "error": f"Steam could not unsubscribe the mod: {exc}"}
+        eprint(f"[Steam UGC] repair {mid}: unsubscribe failed: {exc}")
+        return {"ok": False, "id": mid, "reason": "unsubscribe_failed", "error": "Steam could not unsubscribe the mod."}
     if not request_ok:
         return {"ok": False, "id": mid, "reason": "unsubscribe_failed", "error": "Steam did not accept the unsubscribe request."}
 
@@ -2644,7 +2645,8 @@ def repair_ugc_item(
             "ok": False,
             "id": mid,
             "reason": "download_failed",
-            "error": f"Steam could not reinstall the mod: {exc}",
+            "error": "Steam could not reinstall the mod.",
+            "_exception": repr(exc),
             "not_installed": True,
         }
 

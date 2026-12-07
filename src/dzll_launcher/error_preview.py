@@ -352,6 +352,24 @@ def _reap_untracked(win) -> Shown:
         REAP_UNTRACKED_TEXT, error_codes.E0311))
 
 
+def _mod_manager(title: str, text: str, code: str, *, suffix: bool = False):
+    """A Mod Manager status line (suffix) or dialog (code line), as shown."""
+    def show(win) -> Shown:
+        body = (error_codes.with_code_suffix(text, code) if suffix
+                else error_codes.with_code(text, code))
+        where = "Mod Manager status line" if suffix else "Mod Manager dialog"
+        return _stand_in(win, where, title, body)
+    return show
+
+
+def _mod_manager_const(title: str, name: str, code: str, *, suffix: bool = False):
+    def show(win) -> Shown:
+        from . import mods_ui
+
+        return _mod_manager(title, getattr(mods_ui, name), code, suffix=suffix)(win)
+    return show
+
+
 def _join_launch(error_kind: str):
     def show(win) -> Shown:
         from . import window as window_module
@@ -526,6 +544,27 @@ REAP_UNTRACKED_TEXT = (
     "Repair failed and Steam preparation remains unavailable."
 )
 
+# Mod Manager texts copied from mods_ui / steam_ugc_backend (checked by tests).
+MOD_MANAGER_TEXTS = (
+    (E.E0352, "Steam went offline",
+     "Steam closed or became unavailable while DZLL was unsubscribing mods. "
+     "DZLL stopped the task safely. Some mods may not have been processed. "
+     "Please check Steam is online and try again."),
+    (E.E0353, "Could not open Steam Workshop",
+     "Steam could not open the Workshop page. Make sure Steam is running, then try again."),
+    (E.E0360, "Repair failed", "Start supported native Steam before repairing this mod."),
+    (E.E0361, "Repair failed", "Steam could not unsubscribe the mod."),
+    (E.E0362, "Repair failed",
+     "Steam unsubscribed the mod but did not finish removing its local content in time."),
+    (E.E0363, "Repair failed", "Steam did not resubscribe the mod."),
+    (E.E0364, "Repair failed", "Steam could not reinstall the mod."),
+    (E.E0365, "Repair failed", "Steam finished without returning a verifiable final mod state."),
+    (E.E0366, "Repair failed",
+     "Steam reports the mod ready, but its Workshop content directory is missing."),
+    (E.E0367, "Repair failed", "Repair failed unexpectedly. Try Repair Mod again."),
+    (E.E0372, "", "Steam could not be closed. Local files were preserved."),
+)
+
 UPDATE_TEXTS = (
     (E.E0702, "This release has no package for your system."),
     (E.E0703, "This release is not signed."),
@@ -627,6 +666,23 @@ def _build_previews() -> tuple[Preview, ...]:
         if code == E.E0640:
             where = "Learning deletion message"
         items.append(Preview(code, where, _transfer(title, body, code)))
+    items += [
+        Preview(E.E0350, "Mod Manager", _mod_manager_const(
+            "Mod Manager refresh failed", "LOAD_FAILED_TEXT", E.E0350)),
+        Preview(E.E0351, "Mod Manager", _mod_manager_const(
+            "Could not check with Steam", "CHECK_FAILED_NOTHING_CHANGED_TEXT", E.E0351)),
+        Preview(E.E0370, "Mod Manager", _mod_manager_const(
+            "", "CLEANUP_STEAM_UNVERIFIED_TEXT", E.E0370, suffix=True)),
+        Preview(E.E0371, "Mod Manager", _mod_manager_const(
+            "", "CLEANUP_CHECK_EXPIRED_TEXT", E.E0371, suffix=True)),
+        Preview(E.E0373, "Mod Manager", _mod_manager(
+            "", "Steam closed · Cleaned up: 2 · Failed: 1", E.E0373, suffix=True)),
+        Preview(E.E0374, "Mod Manager", _mod_manager(
+            "", "Steam closed · Cleaned up: 2 · Could not restart Steam", E.E0374, suffix=True)),
+    ]
+    for code, title, text in MOD_MANAGER_TEXTS:
+        items.append(Preview(code, "Mod Manager", _mod_manager(
+            title, text, code, suffix=(code == E.E0372))))
     for code, message in UPDATE_TEXTS:
         items.append(Preview(code, "Update card", _update_failed(code, message)))
     return tuple(sorted(items, key=lambda p: p.code))

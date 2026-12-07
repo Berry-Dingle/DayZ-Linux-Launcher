@@ -108,8 +108,10 @@ def _manage_host():
     ("result", "expected"),
     [
         # The flag decides, whatever the message says.
-        (NativeSteamLaunchResult(False, "Reworded: Steam is missing", not_found=True), "Native Steam not found."),
-        (NativeSteamLaunchResult(False, "Native Steam executable was not found."), "Steam could not be started."),
+        (NativeSteamLaunchResult(False, "Reworded: Steam is missing", not_found=True),
+         "Native Steam not found. (DZLL-E0202)"),
+        (NativeSteamLaunchResult(False, "Native Steam executable was not found."),
+         "Steam could not be started. (DZLL-E0204)"),
     ],
 )
 def test_steam_not_found_uses_the_flag_not_the_text(monkeypatch, result, expected):

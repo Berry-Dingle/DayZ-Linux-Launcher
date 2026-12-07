@@ -25,7 +25,7 @@ data. Every new code needs a preview (`tests/test_error_preview.py`).
 |---|---|
 | E01xx | Startup and configuration |
 | E02xx | Steam |
-| E03xx | Mod downloads for Join |
+| E03xx | Mod downloads for Join, and Mod Manager |
 | E04xx | Server list, Direct Connect and saved servers |
 | E05xx | Game launch |
 | E06xx | Server Companion |
@@ -236,6 +236,110 @@ for a Join, a background download or the Mod Manager.
 - **Try:** let Steam finish what it is doing (see its Downloads page), then
   press Join again.
 - **Source:** `download_watchdog.py`, `timeout_message` (`TimeoutReason.STEAM_NOT_STARTED`).
+
+### Mod Manager (E035x–E037x)
+
+### DZLL-E0350: Mod list could not be loaded
+
+- **Means:** Mod Manager could not read your installed mods.
+- **Try:** press Refresh in Mod Manager. If it keeps happening, report it with the log file.
+- **Source:** `mods_ui.py`, `_apply_load_error`.
+
+### DZLL-E0351: Could not check mods with Steam
+
+- **Means:** Steam did not answer DZLL's check of your Workshop subscriptions. Nothing was changed.
+- **Try:** make sure Steam is running and you are logged in, then try again.
+- **Source:** `mods_ui.py` (unsubscribe, cleanup and refresh checks).
+
+### DZLL-E0352: Steam closed during unsubscribe
+
+- **Means:** Steam closed or went offline while DZLL was unsubscribing mods. DZLL stopped safely; some mods may still be subscribed.
+- **Try:** start Steam, open Mod Manager and check the list again.
+- **Source:** `mods_ui.py`, `_show_batch_steam_offline_interruption`.
+
+### DZLL-E0353: Workshop page could not be opened
+
+- **Means:** Steam did not open the mod's Workshop page.
+- **Try:** make sure Steam is running, then try again.
+- **Source:** `mods_ui.py`, `_open_workshop_page`.
+
+### DZLL-E0360: Repair needs native Steam
+
+- **Means:** Repair Mod needs the native Steam app running, and it was not available.
+- **Try:** start native Steam, then press Repair Mod again.
+- **Source:** `steam_ugc_backend.py`, `repair_ugc_item`; `mods_ui.py`, `_finish_repair` (reason `unsupported_steam`).
+
+### DZLL-E0361: Repair could not unsubscribe the mod
+
+- **Means:** Steam did not accept, or did not finish, unsubscribing the mod during the repair.
+- **Try:** check Steam is online, then press Repair Mod again.
+- **Source:** `steam_ugc_backend.py`, `repair_ugc_item`; `mods_ui.py`, `_finish_repair` (reason `unsubscribe_failed`).
+
+### DZLL-E0362: Repair timed out removing the mod
+
+- **Means:** Steam unsubscribed the mod but did not remove its files in time.
+- **Try:** wait a moment, then press Repair Mod again.
+- **Source:** `steam_ugc_backend.py`, `repair_ugc_item`; `mods_ui.py`, `_finish_repair` (reason `removal_timeout`).
+
+### DZLL-E0363: Repair could not resubscribe the mod
+
+- **Means:** Steam did not subscribe to the mod again after removing it. The mod is not installed now.
+- **Try:** subscribe to it in Steam, or press Repair Mod again.
+- **Source:** `steam_ugc_backend.py`, `repair_ugc_item`; `mods_ui.py`, `_finish_repair` (reason `subscribe_failed`).
+
+### DZLL-E0364: Repair could not reinstall the mod
+
+- **Means:** Steam did not finish downloading the mod again.
+- **Try:** check Steam's Downloads page and your free disk space, then press Repair Mod again.
+- **Source:** `steam_ugc_backend.py`, `repair_ugc_item`; `mods_ui.py`, `_finish_repair` (reason `download_failed`).
+
+### DZLL-E0365: Repair could not confirm the mod
+
+- **Means:** Steam finished, but did not report a final state DZLL could check.
+- **Try:** press Refresh in Mod Manager, then Repair Mod again if needed.
+- **Source:** `steam_ugc_backend.py`, `repair_ugc_item`; `mods_ui.py`, `_finish_repair` (reason `terminal_unresolved`).
+
+### DZLL-E0366: Repaired mod folder missing
+
+- **Means:** Steam reports the mod as ready, but its Workshop folder is missing.
+- **Try:** press Repair Mod again. If it repeats, report it with the log file.
+- **Source:** `steam_ugc_backend.py`, `repair_ugc_item`; `mods_ui.py`, `_finish_repair` (reason `missing_directory`).
+
+### DZLL-E0367: Repair failed unexpectedly
+
+- **Means:** Something DZLL did not expect went wrong during the repair.
+- **Try:** press Repair Mod again. If it keeps happening, report it with the log file.
+- **Source:** `mods_ui.py`, repair worker.
+
+### DZLL-E0370: Steam state could not be confirmed for cleanup
+
+- **Means:** DZLL could not confirm that Steam was stopped, so it did not delete any local files.
+- **Try:** close Steam fully, then try the cleanup again.
+- **Source:** `mods_ui.py`, `_run_batch_local_cleanup`.
+
+### DZLL-E0371: Cleanup check out of date
+
+- **Means:** The Steam subscription check that allowed the cleanup is too old, or the selected mods changed. No files were deleted.
+- **Try:** open Mod Manager again and repeat the cleanup.
+- **Source:** `mods_ui.py`, `_run_batch_local_cleanup`.
+
+### DZLL-E0372: Steam could not be closed for cleanup
+
+- **Means:** DZLL could not close Steam, or Steam did not close in time, so no local files were deleted.
+- **Try:** close Steam yourself, then try the cleanup again.
+- **Source:** `mods_ui.py`, `_run_batch_local_cleanup`.
+
+### DZLL-E0373: Local mod files could not be deleted
+
+- **Means:** DZLL could not delete the local files of one or more mods. Its safety checks may have refused a folder.
+- **Try:** check the log for the folder and reason, then try again.
+- **Source:** `mods_ui.py`, `_run_batch_local_cleanup`; `steam_ugc_backend.py`, `delete_ugc_mod_local_files_after_unsubscribe`.
+
+### DZLL-E0374: Steam could not be restarted after cleanup
+
+- **Means:** The cleanup finished, but DZLL could not start Steam again.
+- **Try:** start Steam yourself.
+- **Source:** `mods_ui.py`, `_run_batch_local_cleanup`.
 
 ## E04xx: Server list, Direct Connect and saved servers
 

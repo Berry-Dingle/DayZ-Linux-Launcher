@@ -1014,7 +1014,7 @@ def test_multi_target_cleanup_stops_when_steam_becomes_unsafe(monkeypatch):
         [20, 30], close_steam=False, cleanup_transaction=transaction,
     )
     assert calls == [20]
-    assert overlay.refresh_calls[-1]["completion_status"] == "Cleaned up: 1 · Failed: 1"
+    assert overlay.refresh_calls[-1]["completion_status"] == "Cleaned up: 1 · Failed: 1 (DZLL-E0370)"
 
 
 def test_backend_local_delete_independently_rejects_running_native_steam(monkeypatch):

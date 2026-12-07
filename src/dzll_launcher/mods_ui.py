@@ -15,6 +15,7 @@ from . import error_codes
 from .config import CACHE_DIR
 from .settings import autodetect_workshop_dir, save_settings
 from .steam_ugc_backend import delete_ugc_mod_local_files_after_unsubscribe
+from .steam_ugc_backend import STEAM_START_FAILED_TEXT
 from .steam_ugc_backend import _explicit_subscription_state
 from .steam_ugc_backend import query_ugc_inventory_checked
 from .steam_ugc_backend import probe_native_mod_manager_readiness
@@ -127,6 +128,46 @@ def _wait_for_native_steam_stopped(timeout_s: float = 45.0) -> bool:
             return True
         time.sleep(0.5)
     return _mod_manager_steam_state() is SteamClientState.OFFLINE
+
+
+# User-facing Mod Manager failure texts (codes appended where shown).
+CHECK_FAILED_TEXT = "DZLL could not check mods with Steam."
+CLEANUP_STEAM_UNVERIFIED_TEXT = (
+    "Could not verify that Steam is stopped. Local files were preserved."
+)
+CLEANUP_CHECK_EXPIRED_TEXT = (
+    "The Steam subscription check is out of date. Local files were preserved. "
+    "Try again."
+)
+CHECK_SELECTED_FAILED_TEXT = "DZLL could not check the selected mods with Steam."
+CHECK_FAILED_NOTHING_CHANGED_TEXT = (
+    "DZLL could not check mods with Steam. No mods were unsubscribed."
+)
+LOAD_FAILED_TEXT = (
+    "The installed mod list could not be loaded. Try refreshing Mod Manager."
+)
+REPAIR_CODES = {
+    "unsupported_steam": error_codes.E0360,
+    "native_steam_unavailable": error_codes.E0360,
+    "unsubscribe_failed": error_codes.E0361,
+    "removal_timeout": error_codes.E0362,
+    "subscribe_failed": error_codes.E0363,
+    "download_failed": error_codes.E0364,
+    "terminal_unresolved": error_codes.E0365,
+    "missing_directory": error_codes.E0366,
+}
+
+
+def repair_failure_code(result: dict) -> str:
+    """The code for a failed repair result, from its structured reason."""
+    error = str((result or {}).get("error") or "")
+    if "(DZLL-E" in error:
+        return ""
+    return REPAIR_CODES.get(str((result or {}).get("reason") or ""), error_codes.E0367)
+
+
+def _check_failed(text: str, code: str = error_codes.E0351) -> str:
+    return error_codes.ensure_code_suffix(text, code)
 
 
 def _launch_native_steam_silent() -> NativeSteamLaunchResult:
@@ -1027,9 +1068,12 @@ class ModsManagerOverlay:
     def _show_batch_steam_offline_interruption(self) -> None:
         self._confirm_show(
             "Steam went offline",
-            "Steam closed or became unavailable while DZLL was unsubscribing mods. "
-            "DZLL stopped the task safely. Some mods may not have been processed. "
-            "Please check Steam is online and try again.",
+            error_codes.with_code(
+                "Steam closed or became unavailable while DZLL was unsubscribing mods. "
+                "DZLL stopped the task safely. Some mods may not have been processed. "
+                "Please check Steam is online and try again.",
+                error_codes.E0352,
+            ),
             "Close",
             lambda _ok: None,
             show_cancel=False,
@@ -1038,9 +1082,12 @@ class ModsManagerOverlay:
     def _show_batch_steam_issue_interruption(self) -> None:
         self._confirm_show(
             "Steam issue",
-            "DZLL could not check mods with Steam while unsubscribing. "
-            "DZLL stopped the task safely. Some mods may not have been processed. "
-            "Please check Steam is working and try again.",
+            error_codes.with_code(
+                "DZLL could not check mods with Steam while unsubscribing. "
+                "DZLL stopped the task safely. Some mods may not have been processed. "
+                "Please check Steam is working and try again.",
+                error_codes.E0351,
+            ),
             "Close",
             lambda _ok: None,
             show_cancel=False,
@@ -2196,11 +2243,15 @@ class ModsManagerOverlay:
         self._steam_management_verified = False
         self._native_session_handoff_valid = False
         self._set_steam_status_pill("issue")
+        error_codes.log_error(error_codes.E0350, str(message or "no detail"))
         if started_from_start_steam:
-            self._set_mod_operation_status("Mod Manager refresh failed.", running=False)
+            self._set_mod_operation_status(
+                error_codes.with_code_suffix("Mod Manager refresh failed.", error_codes.E0350),
+                running=False,
+            )
         self._confirm_show(
             "Mod Manager refresh failed",
-            message or "The installed mod list could not be loaded.",
+            error_codes.with_code(LOAD_FAILED_TEXT, error_codes.E0350),
             "OK",
             lambda _ok: None,
         )
@@ -2458,7 +2509,8 @@ class ModsManagerOverlay:
                     "ok": False,
                     "id": mid,
                     "reason": "unexpected_error",
-                    "error": f"Repair failed: {exc}",
+                    "error": "Repair failed unexpectedly. Try Repair Mod again.",
+                    "_exception": repr(exc),
                     "not_installed": True,
                 }
             GLib.idle_add(self._finish_repair, mid, generation, result)
@@ -2586,12 +2638,24 @@ class ModsManagerOverlay:
             return False
 
         self._repair_state_by_id.pop(int(mod_id), None)
-        self._set_mod_operation_status(str(result.get("error") or "Repair failed. Try Repair Mod again."), running=False)
+        code = repair_failure_code(result)
+        if code:
+            error_codes.log_error(
+                code,
+                f"repair {int(mod_id)}: reason={result.get('reason')!r} "
+                f"{result.get('_exception') or result.get('error') or ''}",
+            )
+        status = str(result.get("error") or "Repair failed. Try Repair Mod again.")
+        self._set_mod_operation_status(
+            error_codes.with_code_suffix(status, code) if code else status, running=False,
+        )
         if bool(getattr(self, "_repair_ui_attached", True)):
             self._apply_repair_state_to_row(self._current_row_for_mod(int(mod_id)), None)
         body = str(result.get("error") or "Repair failed. Check Steam and try Repair Mod again.")
         if bool(result.get("not_installed", False)):
             body = f"{body} The mod is not currently installed; Repair can be tried again."
+        if code:
+            body = error_codes.with_code(body, code)
         if self._mod_manager_is_visible():
             self._confirm_show("Repair failed", body, "Close", lambda _ok: None, show_cancel=False)
         return False
@@ -2613,7 +2677,7 @@ class ModsManagerOverlay:
         if not steam_cmd:
             self._confirm_show(
                 "Steam not found",
-                "Native Steam could not be found, so the Workshop page could not be opened.",
+                error_codes.with_code("Native Steam could not be found, so the Workshop page could not be opened.", error_codes.E0202),
                 "OK",
                 lambda _ok: None,
             )
@@ -2627,9 +2691,13 @@ class ModsManagerOverlay:
                 stderr=subprocess.DEVNULL,
             )
         except Exception as exc:
+            error_codes.log_error(error_codes.E0353, f"Workshop page {int(mod_id)}", exc=exc)
             self._confirm_show(
                 "Could not open Steam Workshop",
-                str(exc) or "Steam could not open the Workshop page.",
+                error_codes.with_code(
+                    "Steam could not open the Workshop page. Make sure Steam is running, then try again.",
+                    error_codes.E0353,
+                ),
                 "OK",
                 lambda _ok: None,
             )
@@ -3207,11 +3275,18 @@ class ModsManagerOverlay:
         start_ok, start_error = launch.ok, launch.error
         if not start_ok and launch.not_found:
             self._set_mod_operation_pending(False)
-            self._set_mod_operation_status("Native Steam not found.", running=False)
+            self._set_mod_operation_status(
+                error_codes.with_code_suffix("Native Steam not found.", error_codes.E0202),
+                running=False,
+            )
             return
         if not start_ok:
             self._set_mod_operation_pending(False)
-            self._set_mod_operation_status("Steam could not be started.", running=False)
+            error_codes.log_error(error_codes.E0204, f"Mod Manager Steam start: {start_error}")
+            self._set_mod_operation_status(
+                error_codes.with_code_suffix("Steam could not be started.", error_codes.E0204),
+                running=False,
+            )
             return
 
         self._set_mod_operation_status("Waiting for Steam...", running=False)
@@ -3247,7 +3322,7 @@ class ModsManagerOverlay:
                 if ready:
                     self.refresh(completion_status="Steam checked Workshop mods.")
                 else:
-                    self._set_mod_operation_status("DZLL could not check mods with Steam.", running=False)
+                    self._set_mod_operation_status(_check_failed(CHECK_FAILED_TEXT), running=False)
                 return False
 
             GLib.idle_add(done)
@@ -3298,14 +3373,17 @@ class ModsManagerOverlay:
             else:
                 ready = False
                 plan = {"safe_ids": [], "subscription_snapshot": None}
-                error = "Supported native Steam authority is unavailable. Local files were preserved."
+                error = error_codes.with_code_suffix(
+                    "DZLL could not confirm Steam's state. Local files were preserved.",
+                    error_codes.E0370,
+                )
 
             def done():
                 if not ready:
                     self._discard_local_cleanup_authority(authorization_request)
                     self._set_mod_operation_pending(False)
                     self._set_mod_operation_status(
-                        error or "DZLL could not check the selected mods with Steam.",
+                        _check_failed(error or CHECK_SELECTED_FAILED_TEXT),
                         running=False,
                     )
                     return False
@@ -3314,7 +3392,12 @@ class ModsManagerOverlay:
                 if not safe_ids:
                     self._discard_local_cleanup_authority(authorization_request)
                     self._set_mod_operation_pending(False)
-                    self._set_mod_operation_status("Selected mods are no longer safe to clean up.", running=False)
+                    self._set_mod_operation_status(
+                        error_codes.with_code_suffix(
+                            "Selected mods are no longer safe to clean up.", error_codes.E0371,
+                        ),
+                        running=False,
+                    )
                     return False
 
                 transaction = self._mint_local_cleanup_transaction(
@@ -3328,8 +3411,7 @@ class ModsManagerOverlay:
                     )
                     self._set_mod_operation_pending(False)
                     self._set_mod_operation_status(
-                        "The authoritative Steam subscription check expired. "
-                        "Local files were preserved.",
+                        error_codes.with_code_suffix(CLEANUP_CHECK_EXPIRED_TEXT, error_codes.E0371),
                         running=False,
                     )
                     return False
@@ -3352,7 +3434,7 @@ class ModsManagerOverlay:
                     self._discard_local_cleanup_authority(transaction)
                     self._set_mod_operation_pending(False)
                     self._set_mod_operation_status(
-                        "Could not verify that Steam is stopped. Local files were preserved.",
+                        error_codes.with_code_suffix(CLEANUP_STEAM_UNVERIFIED_TEXT, error_codes.E0370),
                         running=False,
                     )
                     return False
@@ -3446,25 +3528,21 @@ class ModsManagerOverlay:
             initial_steam_state = _mod_manager_steam_state()
             if initial_steam_state is SteamClientState.NATIVE:
                 if not close_steam:
-                    failures.append((0, "Steam is running. Local files were preserved."))
+                    failures.append((0, "Steam is running. Local files were preserved.", error_codes.E0372))
             elif initial_steam_state is SteamClientState.OFFLINE:
                 if not authoritative_snapshot.is_fresh_for_destructive_cleanup():
-                    failures.append((
-                        0,
-                        "The authoritative Steam subscription check expired. "
-                        "Local files were preserved.",
-                    ))
+                    failures.append((0, CLEANUP_CHECK_EXPIRED_TEXT, error_codes.E0371))
             else:
-                failures.append((
-                    0,
-                    "Could not verify that Steam is stopped. Local files were preserved.",
-                ))
+                failures.append((0, CLEANUP_STEAM_UNVERIFIED_TEXT, error_codes.E0370))
 
             if not failures and close_steam:
                 if initial_steam_state is SteamClientState.NATIVE:
                     steam_cmd = resolve_native_steam_cmd()
                     if not steam_cmd:
-                        failures.append((0, "Native Steam could not be found. Local files were preserved."))
+                        failures.append((
+                            0, "Native Steam could not be found. Local files were preserved.",
+                            error_codes.E0202,
+                        ))
                     else:
                         try:
                             subprocess.run(
@@ -3475,9 +3553,16 @@ class ModsManagerOverlay:
                                 timeout=10,
                             )
                         except Exception as exc:
-                            failures.append((0, f"Steam could not be closed: {exc}"))
+                            error_codes.log_error(error_codes.E0372, "cleanup Steam shutdown", exc=exc)
+                            failures.append((
+                                0, "Steam could not be closed. Local files were preserved.",
+                                error_codes.E0372,
+                            ))
                         if not failures and not _wait_for_native_steam_stopped(timeout_s=45.0):
-                            failures.append((0, "Steam did not close in time. Local files were preserved."))
+                            failures.append((
+                                0, "Steam did not close in time. Local files were preserved.",
+                                error_codes.E0372,
+                            ))
                         elif not failures:
                             steam_shutdown_verified = True
 
@@ -3486,17 +3571,17 @@ class ModsManagerOverlay:
                     _mod_manager_steam_state() is SteamClientState.OFFLINE
                 )
                 if not steam_absence_verified:
-                    failures.append((
-                        0,
-                        "Could not verify that Steam is stopped. Local files were preserved.",
-                    ))
+                    failures.append((0, CLEANUP_STEAM_UNVERIFIED_TEXT, error_codes.E0370))
 
             total = len(ids)
             if not failures:
                 cleanup_attempted = True
                 for index, mid in enumerate(ids, start=1):
                     if _mod_manager_steam_state() is not SteamClientState.OFFLINE:
-                        failures.append((mid, "Could not confirm Steam is closed. Local files were preserved."))
+                        failures.append((
+                            mid, "Could not confirm Steam is closed. Local files were preserved.",
+                            error_codes.E0370,
+                        ))
                         break
 
                     GLib.idle_add(self._set_mod_operation_status, f"Cleaning up {index}/{total}...", True)
@@ -3513,7 +3598,11 @@ class ModsManagerOverlay:
                     if bool(result.get("ok", False)):
                         cleaned_ids.append(int(mid))
                     else:
-                        failures.append((mid, str(result.get("error") or "Delete failed.")))
+                        error_codes.log_error(
+                            error_codes.E0373,
+                            f"cleanup {int(mid)}: {result.get('error') or 'delete failed'}",
+                        )
+                        failures.append((mid, "Delete failed.", error_codes.E0373))
 
             if steam_shutdown_verified and bool(restart_steam) and cleanup_attempted:
                 restart_attempted = True
@@ -3540,7 +3629,7 @@ class ModsManagerOverlay:
                     summary = f"Cleaned up: {cleaned}"
                 elif failed:
                     try:
-                        first_mid, first_error = failures[0]
+                        first_mid, first_error = failures[0][:2]
                     except Exception:
                         first_mid, first_error = 0, ""
                     if int(first_mid or 0) == 0 and str(first_error or "").strip():
@@ -3558,6 +3647,14 @@ class ModsManagerOverlay:
                     summary = f"Steam closed · {summary}"
                     if restart_attempted and not restart_ok:
                         summary = f"{summary} · Could not restart Steam"
+                summary_code = ""
+                if failures:
+                    summary_code = failures[0][2] if len(failures[0]) > 2 else error_codes.E0373
+                elif restart_attempted and not restart_ok:
+                    summary_code = error_codes.E0374
+                    error_codes.log_error(error_codes.E0374, "Steam restart after cleanup")
+                if summary_code:
+                    summary = error_codes.with_code_suffix(summary, summary_code)
 
                 self._set_mod_operation_status(summary, running=False)
                 self.refresh(completion_status=summary)
@@ -3586,7 +3683,8 @@ class ModsManagerOverlay:
             try:
                 ok, states = query_ugc_state_checked(ids_to_query, appid=int(APPID), timeout=int(timeout))
             except Exception as exc:
-                return False, result, str(exc) or "DZLL could not check the selected mods with Steam."
+                error_codes.log_error(error_codes.E0351, "selected mods check", exc=exc)
+            return False, result, CHECK_SELECTED_FAILED_TEXT
             if not ok:
                 return False, result, "DZLL could not check the selected mods with Steam."
 
@@ -3729,7 +3827,8 @@ class ModsManagerOverlay:
         try:
             ok, states = query_ugc_state_checked(ids, appid=int(APPID), timeout=int(timeout))
         except Exception as exc:
-            return False, result, str(exc) or "DZLL could not check mods with Steam."
+            error_codes.log_error(error_codes.E0351, "mods check", exc=exc)
+            return False, result, CHECK_FAILED_TEXT
         if not ok:
             return False, result, "DZLL could not check mods with Steam."
 
@@ -3767,10 +3866,13 @@ class ModsManagerOverlay:
         start_ok, start_error = launch.ok, launch.error
         if not start_ok and launch.not_found:
             self._set_mod_operation_pending(False)
-            self._set_mod_operation_status("Native Steam not found.", running=False)
+            self._set_mod_operation_status(
+                error_codes.with_code_suffix("Native Steam not found.", error_codes.E0202),
+                running=False,
+            )
             self._confirm_show(
                 "Steam not found",
-                "Native Steam could not be found, so DZLL could not check Workshop mods.",
+                error_codes.with_code("Native Steam could not be found, so DZLL could not check Workshop mods.", error_codes.E0202),
                 "OK",
                 lambda _ok: None,
                 show_cancel=False,
@@ -3778,8 +3880,16 @@ class ModsManagerOverlay:
             return
         if not start_ok:
             self._set_mod_operation_pending(False)
-            self._set_mod_operation_status("Steam could not be started.", running=False)
-            self._confirm_show("Steam could not be started", str(start_error), "OK", lambda _ok: None, show_cancel=False)
+            error_codes.log_error(error_codes.E0204, f"Mod Manager Steam start: {start_error}")
+            self._set_mod_operation_status(
+                error_codes.with_code_suffix("Steam could not be started.", error_codes.E0204),
+                running=False,
+            )
+            self._confirm_show(
+                "Steam could not be started",
+                error_codes.with_code(STEAM_START_FAILED_TEXT, error_codes.E0204),
+                "OK", lambda _ok: None, show_cancel=False,
+            )
             return
 
         self._set_mod_operation_status("Waiting for Steam...", running=False)
@@ -3808,10 +3918,10 @@ class ModsManagerOverlay:
                     self._refresh_then_confirm_unsubscribe_all_workshop()
                 else:
                     self._set_mod_operation_pending(False)
-                    self._set_mod_operation_status("DZLL could not check mods with Steam.", running=False)
+                    self._set_mod_operation_status(_check_failed(CHECK_FAILED_TEXT), running=False)
                     self._confirm_show(
                         "Could not check with Steam",
-                        error or "DZLL could not check mods with Steam. No mods were unsubscribed.",
+                        error_codes.with_code(error or CHECK_FAILED_NOTHING_CHANGED_TEXT, error_codes.E0351),
                         "OK",
                         lambda _ok: None,
                         show_cancel=False,
@@ -3828,7 +3938,7 @@ class ModsManagerOverlay:
         def after_refresh(success: bool):
             if not success:
                 self._set_mod_operation_pending(False)
-                self._set_mod_operation_status("DZLL could not check mods with Steam.", running=False)
+                self._set_mod_operation_status(_check_failed(CHECK_FAILED_TEXT), running=False)
                 return
             loaded_ids = self._loaded_mod_ids()
 
@@ -3842,10 +3952,10 @@ class ModsManagerOverlay:
                         self._confirm_unsubscribe_all_workshop(plan)
                     else:
                         self._set_mod_operation_pending(False)
-                        self._set_mod_operation_status("DZLL could not check mods with Steam.", running=False)
+                        self._set_mod_operation_status(_check_failed(CHECK_FAILED_TEXT), running=False)
                         self._confirm_show(
                             "Could not check with Steam",
-                            error or "DZLL could not check mods with Steam. No mods were unsubscribed.",
+                            error_codes.with_code(error or CHECK_FAILED_NOTHING_CHANGED_TEXT, error_codes.E0351),
                             "OK",
                             lambda _ok: None,
                             show_cancel=False,
@@ -3912,10 +4022,13 @@ class ModsManagerOverlay:
         start_ok, start_error = launch.ok, launch.error
         if not start_ok and launch.not_found:
             self._set_mod_operation_pending(False)
-            self._set_mod_operation_status("Native Steam not found.", running=False)
+            self._set_mod_operation_status(
+                error_codes.with_code_suffix("Native Steam not found.", error_codes.E0202),
+                running=False,
+            )
             self._confirm_show(
                 "Steam not found",
-                "Native Steam could not be found, so DZLL could not check the selected mods.",
+                error_codes.with_code("Native Steam could not be found, so DZLL could not check the selected mods.", error_codes.E0202),
                 "OK",
                 lambda _ok: None,
                 show_cancel=False,
@@ -3923,8 +4036,16 @@ class ModsManagerOverlay:
             return
         if not start_ok:
             self._set_mod_operation_pending(False)
-            self._set_mod_operation_status("Steam could not be started.", running=False)
-            self._confirm_show("Steam could not be started", str(start_error), "OK", lambda _ok: None, show_cancel=False)
+            error_codes.log_error(error_codes.E0204, f"Mod Manager Steam start: {start_error}")
+            self._set_mod_operation_status(
+                error_codes.with_code_suffix("Steam could not be started.", error_codes.E0204),
+                running=False,
+            )
+            self._confirm_show(
+                "Steam could not be started",
+                error_codes.with_code(STEAM_START_FAILED_TEXT, error_codes.E0204),
+                "OK", lambda _ok: None, show_cancel=False,
+            )
             return
 
         self._set_mod_operation_status("Waiting for Steam...", running=False)
