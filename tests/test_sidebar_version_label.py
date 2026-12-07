@@ -31,9 +31,6 @@ class _SidebarHost:
     def _on_filter_changed(self, **kwargs):
         self.filter_changes.append(kwargs.get("reason"))
 
-    def _on_reset_clicked(self, *_args):
-        pass
-
     def _apply_setting_runtime_effects(self, _key):
         pass
 

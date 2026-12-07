@@ -26,10 +26,6 @@ class _SidebarHost:
     def _on_filter_changed(self, **kwargs):
         self.filter_changes.append(kwargs.get("reason"))
 
-    def _on_reset_clicked(self, *_args):
-        for attr, _key in sidebar_ui.SIDEBAR_FILTER_TOGGLE_SETTINGS:
-            getattr(self, attr).set_active(False)
-
     def _apply_setting_runtime_effects(self, _key):
         pass
 
@@ -177,11 +173,21 @@ def test_perspective_exclusion_is_persisted(gtk_display, settings_path):
     assert loaded["filter_3pp_only"] is False
 
 
-def test_reset_button_clears_persisted_filters(gtk_display, settings_path):
-    host = _build({"filter_show_favourites": True, "filter_online_only": True})
-    host._on_reset_clicked()
-    loaded = settings.load_settings()
-    assert all(loaded[key] is False for key in FILTER_KEYS)
+def test_sidebar_has_no_reset_button(gtk_display, settings_path):
+    host = _build()
+    assert not hasattr(host, "reset_btn")
+    labels = []
+    stack = [host.frame]
+    while stack:
+        widget = stack.pop()
+        if isinstance(widget, Gtk.Button):
+            labels.append(widget.get_label())
+        child = widget.get_first_child()
+        while child is not None:
+            stack.append(child)
+            child = child.get_next_sibling()
+    assert "RESET" not in labels
+    assert "Region Filters" in labels
 
 
 def test_unchanged_state_does_not_rewrite_settings(gtk_display, settings_path, save_calls):

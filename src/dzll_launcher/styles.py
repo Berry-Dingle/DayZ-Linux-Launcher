@@ -998,6 +998,38 @@ def get_app_css(
           opacity: 0.95;
         }}
 
+        /* Region Filters chips (region_filter_ui.py). Compact so five fit in a row. */
+        .region-chip {{
+          background: @dzll_surface_control;
+          border: 1px solid @dzll_border;
+          border-radius: 999px;
+          padding: 0;
+          min-width: 0;
+          min-height: 0;
+        }}
+
+        .region-chip label {{
+          font-size: 0.72em;
+        }}
+
+        .region-chip-name {{
+          padding: 0px 2px 0px 3px;
+        }}
+
+        .region-chip .mod-search-chip-close {{
+          padding: 0px 2px 0px 1px;
+          min-width: 0;
+        }}
+
+        .dzll-app-root .region-filter-count {{
+          color: @dzll_text_secondary;
+        }}
+
+        .dzll-app-root .region-filter-note {{
+          color: @dzll_text_secondary;
+          font-size: 0.86em;
+        }}
+
         .mod-search-chip-scroller scrollbar.horizontal,
         .mod-search-chip-scroller scrollbar.horizontal trough {{
           background: transparent;

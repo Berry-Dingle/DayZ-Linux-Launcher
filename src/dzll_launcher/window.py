@@ -80,6 +80,7 @@ from .config import (
     SCHEMA4_AUTHORITY_PRODUCTION_CUTOVER_ENABLED,
 )
 from .likely_test_server import is_likely_test_server_name
+from .server_regions import region_for, sanitize_region_ids
 from .custom_servers import (
     CustomServer,
     CustomServerStoreReadOnly,
@@ -9064,6 +9065,10 @@ class DZLLWindow(Gtk.ApplicationWindow):
             return False
         if bool(state.get("hide_official_servers", False)) and bool(getattr(obj, "official", False)) and not is_fav:
             return False
+        # Region Filters: only the ticked regions (nothing ticked shows all). Favourites exempt.
+        regions = state.get("regions")
+        if regions and not is_fav and region_for(getattr(obj, "country", "")) not in regions:
+            return False
 
         live = state.get("live", {}).get(k)
         if not is_fav and live and bool(live.get("hide_high_ping", False)):
@@ -9172,6 +9177,7 @@ class DZLLWindow(Gtk.ApplicationWindow):
             "hide_test_servers": bool(self.settings.get("hide_test_servers", True)),
             "hide_official_servers": bool(self.settings.get("hide_official_servers", False)),
             "max_players_cutoff": max_players_cutoff,
+            "regions": frozenset(sanitize_region_ids(self.settings.get("filter_regions"))),
         }
 
     def _active_filter_depends_on_live_values(self) -> bool:
@@ -9443,7 +9449,7 @@ class DZLLWindow(Gtk.ApplicationWindow):
                 rows = int(self.store.get_n_items())
         except Exception:
             rows = 0
-        if reason in {"reset", "map", "perspective", "search", "load"} and rows >= 1000:
+        if reason in {"map", "perspective", "region", "search", "load"} and rows >= 1000:
             self._browser_live_filter_cooldown_until = time.monotonic() + 2.0
         if DEBUG_FILTER_TIMING and isinstance(timing_ctx, dict):
             timing_ctx["apply_ms"] = (time.perf_counter() - apply_start) * 1000.0
@@ -9454,36 +9460,6 @@ class DZLLWindow(Gtk.ApplicationWindow):
             if DEBUG_FILTER_TIMING and isinstance(timing_ctx, dict):
                 timing_ctx["scroll_queued"] = True
             self._force_scroll_to_top_after_rebuild(reason=reason)
-
-    def _on_reset_clicked(self, *_args):
-        self._cancel_search_filter_debounce()
-        try:
-            self._push_filter_refresh_suppression()
-            try:
-                self.search_entry.set_text("")
-                self.search_entry.set_placeholder_text("Filter by name or IP. Click MOD for required mods.")
-                self.search_entry.set_icon_from_icon_name(Gtk.EntryIconPosition.SECONDARY, None)
-                try:
-                    self.search_entry.remove_css_class("mod-search-entry-active")
-                except Exception:
-                    pass
-            except Exception:
-                pass
-            self._mod_suggestion_popover.reset()
-            self._cancel_search_filter_debounce()
-            try:
-                self.map_dropdown.set_selected(0)
-            except Exception:
-                pass
-            for cb in (self.cb_show_fav, self.cb_1pp_only, self.cb_3pp_only, self.cb_no_password, self.cb_online_only, self.cb_played_only):
-                try:
-                    cb.set_active(False)
-                except Exception:
-                    pass
-        finally:
-            self._pop_filter_refresh_suppression()
-        self._cancel_search_filter_debounce()
-        self._on_filter_changed(scroll=True, reason="reset", force=True)
 
     # ----------------------------
     # Sorting

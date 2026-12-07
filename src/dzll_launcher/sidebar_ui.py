@@ -24,6 +24,7 @@ from .config import (
 from .settings import save_settings
 from .ui_row import hr, attach_pointer_cursor, mini_switch
 from .mod_search import parse_required_mod_query, split_mod_search_operator
+from .region_filter_ui import REGION_FILTER_SETTING, RegionFilterControl
 
 _MOD_SEARCH_OPERATOR_RE = re.compile(r"(^|\s)(mods:|-mods=)", re.IGNORECASE)
 _MOD_SEARCH_MODE_OPERATOR_RE = re.compile(r"(^|\s)(mods:)", re.IGNORECASE)
@@ -162,7 +163,7 @@ def _sidebar_settings_dict(window):
 
 
 def store_sidebar_filter_toggle_states(window) -> bool:
-    """Copy the current top filter toggle states into ``window.settings``.
+    """Copy the current top filter toggle and Region Filters states into ``window.settings``.
 
     Returns True when any stored value changed. Does not save.
     """
@@ -180,6 +181,12 @@ def store_sidebar_filter_toggle_states(window) -> bool:
             continue
         if settings.get(key) is not active:
             settings[key] = active
+            changed = True
+    region_filter = getattr(window, "region_filter", None)
+    if region_filter is not None:
+        selected = list(region_filter.selected())
+        if settings.get(REGION_FILTER_SETTING) != selected:
+            settings[REGION_FILTER_SETTING] = selected
             changed = True
     return changed
 
@@ -1294,12 +1301,13 @@ def build_sidebar(window, include_toolbar: bool = True) -> Gtk.Widget:
       - window.map_model
       - window.map_dropdown
       - window.cb_show_fav / cb_1pp_only / cb_no_password / cb_online_only / cb_played_only
-      - window.reset_btn
+      - window.region_filter (Region Filters button, popup and chips)
       - window.sidebar_version_label
 
     The top filter toggles are restored from ``window.settings`` when they are
     created, before any filter or persistence handler is connected, so restoring
-    them triggers no filter refresh and no settings write.
+    them triggers no filter refresh and no settings write. The ticked Region
+    Filters regions are restored the same way.
     """
     sidebar_frame = Gtk.Overlay()
     sidebar_frame.add_css_class("sidebar-frame")
@@ -1416,9 +1424,12 @@ def build_sidebar(window, include_toolbar: bool = True) -> Gtk.Widget:
 
     sidebar.append(hr())
 
-    window.reset_btn = Gtk.Button(label="RESET")
-    window.reset_btn.connect("clicked", window._on_reset_clicked)
-    sidebar.append(window.reset_btn)
+    window.region_filter = RegionFilterControl(
+        window,
+        on_change=lambda: timed_filter_callback("region", "region"),
+    )
+    sidebar.append(window.region_filter.button)
+    sidebar.append(window.region_filter.chip_area)
 
     sidebar.append(hr())
 

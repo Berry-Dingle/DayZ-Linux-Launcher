@@ -33,6 +33,8 @@ DEFAULTS: Dict[str, Any] = {
     "filter_no_password": False,
     "filter_online_only": False,
     "filter_played_only": False,
+    # Region Filters: ticked region IDs (server_regions.REGION_IDS); empty shows all
+    "filter_regions": [],
     # Title bar counts
     "show_counts_in_title_bar": False,
     "show_counts_servers_loaded": True,
