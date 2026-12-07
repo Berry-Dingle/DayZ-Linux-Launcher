@@ -368,6 +368,14 @@ and
 [`src/dzll_launcher/vendor/pypresence/NOTICE`](src/dzll_launcher/vendor/pypresence/NOTICE).
 pypresence is not covered by the DZLL Community Source Licence.
 
+### Server Data
+
+The server database DZLL downloads includes server location data derived from
+GeoLite Data. This product includes GeoLite Data created by MaxMind, available
+from [https://www.maxmind.com](https://www.maxmind.com). City names come from
+[GeoNames](https://www.geonames.org), licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
 ## Disclaimer
 
 DZLL is an independent community project and is not affiliated with, endorsed
