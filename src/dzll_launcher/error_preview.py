@@ -113,9 +113,10 @@ def _stand_in(win, where: str, title: str, body: str) -> Shown:
         heading.set_xalign(0.0)
         heading.set_wrap(True)
         box.append(heading)
+    if where.startswith("Join popup"):
+        body = error_codes.code_on_own_line(body)
     label = Gtk.Label(label=body)
     label.set_wrap(True)
-    label.set_selectable(True)
     label.set_xalign(0.0)
     label.set_max_width_chars(60)
     box.append(label)
@@ -145,11 +146,11 @@ def _empty_label(text_name: str):
         text = getattr(window_module, text_name)
         label = win.empty_label
         old_text, old_visible = label.get_text(), label.get_visible()
-        label.set_text(text)
-        label.set_visible(True)
+        old_warning = label.has_css_class("server-list-warning")
+        window_module.show_server_list_message(label, text, warning=True)
 
         def undo():
-            label.set_text(old_text)
+            window_module.show_server_list_message(label, old_text, warning=old_warning)
             label.set_visible(old_visible)
 
         return Shown(text, undo)

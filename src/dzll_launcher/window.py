@@ -508,6 +508,21 @@ def unexpected_join_error_text(context: str, exc: BaseException) -> str:
     return error_codes.with_code_suffix(UNEXPECTED_PREPARATION_TEXT, error_codes.E0901)
 
 
+def show_server_list_message(label, text: str, *, warning: bool = False) -> None:
+    """Show ``text`` in the server list area; failures use the warning colour."""
+    label.set_text(text)
+    try:
+        if warning:
+            label.remove_css_class("dim-label")
+            label.add_css_class("server-list-warning")
+        else:
+            label.remove_css_class("server-list-warning")
+            label.add_css_class("dim-label")
+    except Exception:
+        pass  # styling is cosmetic; the message must still be shown
+    label.set_visible(True)
+
+
 def join_launch_error_text(error_kind: str) -> tuple[str, str]:
     """The code and status text for a launch request Steam did not take."""
     if str(error_kind or "") == "popen":
@@ -6076,8 +6091,7 @@ class DZLLWindow(Gtk.ApplicationWindow):
                 error_codes.log_error(
                     error_codes.E0401, "server database download failed and no usable local copy"
                 )
-            self.empty_label.set_text(msg)
-            self.empty_label.set_visible(True)
+            show_server_list_message(self.empty_label, msg, warning=not fetched_ok)
             self._complete_startup_presentation()
             return False
 
@@ -6693,8 +6707,7 @@ class DZLLWindow(Gtk.ApplicationWindow):
         self._server_companion_rows_loaded = False
         try:
             error_codes.log_error(error_codes.E0404, "startup server list build failed")
-            self.empty_label.set_text(SERVER_LIST_BUILD_FAILED_TEXT)
-            self.empty_label.set_visible(True)
+            show_server_list_message(self.empty_label, SERVER_LIST_BUILD_FAILED_TEXT, warning=True)
             self._complete_startup_presentation()
         except Exception:
             try:

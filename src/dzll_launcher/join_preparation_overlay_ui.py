@@ -6,6 +6,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import GLib, Gtk, Pango
 
+from . import error_codes
 from .join_popup_presentation import JoinPopupPhase
 from .preparation_presentation import PreparationProgressMode
 
@@ -306,7 +307,7 @@ class JoinPreparationOverlayUI:
             self.set_layout_active(True)
             self.join_preparation_heading.set_text(self.title())
             self.join_preparation_detail_label.set_text("")
-            self.join_preparation_status_label.set_text(text)
+            self.join_preparation_status_label.set_text(error_codes.code_on_own_line(text))
         except Exception:
             pass
         try:
@@ -338,7 +339,7 @@ class JoinPreparationOverlayUI:
             self.set_layout_active(True)
             self.join_preparation_heading.set_text(self.title())
             self.join_preparation_detail_label.set_text("")
-            self.join_preparation_status_label.set_text(str(text or ""))
+            self.join_preparation_status_label.set_text(error_codes.code_on_own_line(str(text or "")))
         except Exception:
             pass
         try:

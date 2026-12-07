@@ -2106,6 +2106,10 @@ def get_app_css(
         .dzll-app-root .settings-warning-label {{
           color: @dzll_warning;
         }}
+
+        .dzll-app-root .server-list-warning {{
+          color: @dzll_warning;
+        }}
         
         /* Settings nav: match panel background + remove right border line */
         .settings-nav {{

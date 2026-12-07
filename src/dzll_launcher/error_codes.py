@@ -159,6 +159,15 @@ def ensure_code_suffix(text: str, code: str) -> str:
     return with_code_suffix(text, code)
 
 
+def code_on_own_line(text: str) -> str:
+    """Move a trailing ``(DZLL-E…)`` onto its own line, so wrapping never splits it.
+
+    For wide-text displays like the Join popup; one-line status text keeps
+    the code at the end.
+    """
+    return re.sub(r"[ \t]+(\(DZLL-E\d{4}\))\s*$", r"\n\1", str(text or ""))
+
+
 def with_code_suffix(text: str, code: str) -> str:
     """``text`` with ``(code)`` at the end (one-line status text)."""
     text = str(text or "").rstrip()
