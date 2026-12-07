@@ -917,8 +917,10 @@ def test_backend_error_reaches_join_overlay_without_changing_failure_or_cancel(
 
     monkeypatch.setattr(CharacterizationHarness, "run_steam_client_install", failed_install)
     win = run_characterized(monkeypatch, backend_ok=False)
-    # The first backend error is kept, with the download-failed code appended.
-    assert f"{diagnostic} (DZLL-E0304)" in win.errors
+    # An uncoded backend error shows the plain download text; the detail is logged.
+    assert "Steam could not download the required mods. Check Steam's Downloads page and " \
+        "your free disk space, then try again. (DZLL-E0304)" in win.errors
+    assert not any(diagnostic in error for error in win.errors)
     assert win.launches == 0
 
     cancelled = run_characterized(monkeypatch, backend_ok=False, cancelled=True)

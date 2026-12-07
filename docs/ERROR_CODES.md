@@ -158,8 +158,8 @@ for a Join, a background download or the Mod Manager.
 
 ### DZLL-E0304: Mod download failed
 
-- **Means:** Steam could not download one or more required mods. The message
-  may start with Steam's own reason.
+- **Means:** Steam could not download one or more required mods. Steam's own
+  reason is in the log file.
 - **Try:** check Steam's Downloads page and your free disk space, then try
   again.
 - **Source:** `join_prepare.py`, `prepare_required_mods`; `download_watchdog.py`, `timeout_message` (fallback).
@@ -212,6 +212,17 @@ for a Join, a background download or the Mod Manager.
 - **Try:** restart DZLL.
 - **Source:** `mods_ui.py`, repair completion.
 
+### DZLL-E0312: Steam start permission timed out
+
+- **Means:** background preparation asked whether DZLL may start Steam, and no answer came in time.
+- **Try:** start Steam yourself, or press Join and answer the question.
+- **Source:** `background_prepare.py`; `window.py`, background Steam consent.
+
+### DZLL-E0313: Steam start permission failed
+
+- **Means:** background preparation could not ask whether DZLL may start Steam.
+- **Try:** start Steam yourself, or press Join. Report it with the log file if it repeats.
+- **Source:** `background_prepare.py`; `window.py`, background Steam consent.
 
 ### DZLL-E0320: Mod download stalled
 
@@ -237,7 +248,7 @@ for a Join, a background download or the Mod Manager.
   press Join again.
 - **Source:** `download_watchdog.py`, `timeout_message` (`TimeoutReason.STEAM_NOT_STARTED`).
 
-### Mod Manager (E035x–E037x)
+### Mod Manager (E035x–E038x)
 
 ### DZLL-E0350: Mod list could not be loaded
 
@@ -340,6 +351,60 @@ for a Join, a background download or the Mod Manager.
 - **Means:** The cleanup finished, but DZLL could not start Steam again.
 - **Try:** start Steam yourself.
 - **Source:** `mods_ui.py`, `_run_batch_local_cleanup`.
+
+### DZLL-E0375: Mod shortcuts could not be removed
+
+- **Means:** the mods were unsubscribed, but DZLL could not remove its links to them in the DayZ folder.
+- **Try:** press Refresh in Mod Manager. Leftover links are harmless and are replaced at the next Join.
+- **Source:** `mods_ui.py`, batch unsubscribe.
+
+### DZLL-E0380: Steam switch could not check Steam
+
+- **Means:** while switching from Flatpak Steam to native Steam, DZLL could not read Steam's state.
+- **Try:** press Retry.
+- **Source:** `settings_ui.py`, Flatpak Steam switch (`_start_flatpak_mod_manager_recovery`).
+
+### DZLL-E0381: Flatpak Steam did not close
+
+- **Means:** Flatpak Steam is still running, so DZLL cannot switch to native Steam.
+- **Try:** close Flatpak Steam fully, then press Retry or Recheck.
+- **Source:** `settings_ui.py`, Flatpak Steam switch (`_start_flatpak_mod_manager_recovery`); `mod_manager_recovery.py`, `wait_for_flatpak_steam_exit`.
+
+### DZLL-E0382: Steam could not be reset for the switch
+
+- **Means:** DZLL could not stop its own Steam helper or Steam check before switching.
+- **Try:** press Retry. Restart DZLL if it repeats.
+- **Source:** `settings_ui.py`, Flatpak Steam switch (`_start_flatpak_mod_manager_recovery`).
+
+### DZLL-E0383: Steam started again during the switch
+
+- **Means:** Steam was started again before DZLL could start native Steam.
+- **Try:** close Steam, then press Retry.
+- **Source:** `settings_ui.py`, Flatpak Steam switch (`_start_flatpak_mod_manager_recovery`).
+
+### DZLL-E0384: Flatpak Steam opened instead of native Steam
+
+- **Means:** DZLL tried to start native Steam, but Flatpak Steam opened.
+- **Try:** check that native Steam is installed and is the default Steam, then press Retry.
+- **Source:** `settings_ui.py`, Flatpak Steam switch (`_start_flatpak_mod_manager_recovery`); `mod_manager_recovery.py`, `wait_for_native_mod_manager_ready`.
+
+### DZLL-E0385: Native Steam could not be started for the switch
+
+- **Means:** DZLL could not start native Steam.
+- **Try:** check native Steam is installed, then press Retry.
+- **Source:** `settings_ui.py`, Flatpak Steam switch (`_start_flatpak_mod_manager_recovery`).
+
+### DZLL-E0386: Native Steam not ready after the switch
+
+- **Means:** native Steam started but was not signed in and ready in time.
+- **Try:** sign in to Steam, then press Retry.
+- **Source:** `settings_ui.py`, Flatpak Steam switch (`_start_flatpak_mod_manager_recovery`); `mod_manager_recovery.py`, `wait_for_native_mod_manager_ready`.
+
+### DZLL-E0387: Steam switch failed unexpectedly
+
+- **Means:** something DZLL did not expect went wrong while switching to native Steam.
+- **Try:** close Steam, then press Retry. Report it with the log file if it repeats.
+- **Source:** `settings_ui.py`, Flatpak Steam switch (`_start_flatpak_mod_manager_recovery`).
 
 ## E04xx: Server list, Direct Connect and saved servers
 
@@ -507,8 +572,8 @@ for a Join, a background download or the Mod Manager.
 
 ### DZLL-E0631: Selected learning file failed validation
 
-- **Means:** the chosen file is not a valid DZLL learning export. The
-  message says what is wrong.
+- **Means:** the chosen file is not a valid DZLL learning export, or it could
+  not be read. The exact reason is in the log file.
 - **Try:** choose a file created by DZLL's Export.
 - **Source:** `companion_learning_transfer.py`, `validate_external_learning_bytes`.
 

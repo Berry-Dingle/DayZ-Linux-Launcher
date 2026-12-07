@@ -6,6 +6,8 @@ import shutil
 import subprocess
 import time
 
+from . import error_codes
+
 from .steam_native import (
     NativeSteamLaunchResult,
     launch_native_steam_silent_tracked,
@@ -72,7 +74,9 @@ def wait_for_flatpak_steam_exit(
         if runtime is not None and not runtime.flatpak_process_running:
             return True, ""
         if time.monotonic() >= deadline:
-            return False, "Flatpak Steam is still running. Close it, then Retry."
+            return False, error_codes.with_code_suffix(
+                "Flatpak Steam is still running. Close it, then Retry.", error_codes.E0381,
+            )
         cancel_event.wait(STEAM_RECOVERY_POLL_S)
 
 
@@ -97,8 +101,10 @@ def wait_for_native_mod_manager_ready(
             if runtime is not None and runtime.flatpak_process_running:
                 return (
                     False,
-                    "Native Steam could not be started.\n"
-                    "Flatpak Steam opened instead.",
+                    error_codes.with_code_suffix(
+                        "Native Steam could not be started.\nFlatpak Steam opened instead.",
+                        error_codes.E0384,
+                    ),
                 )
             previous_steam_id = 0
             matching_ready_checks = 0
@@ -135,7 +141,9 @@ def wait_for_native_mod_manager_ready(
             cancel_event.wait(delay)
     return (
         False,
-        "Native Steam is not ready. Sign in, then Retry.",
+        error_codes.with_code_suffix(
+            "Native Steam is not ready. Sign in, then Retry.", error_codes.E0386,
+        ),
     )
 
 

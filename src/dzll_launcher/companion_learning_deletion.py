@@ -114,16 +114,12 @@ class StartupDeletionResult:
                 "complete the deletion."
             )
         if self.status == "pending_invalid":
-            return (
-                "The pending deletion request could not be read, so nothing was deleted.\n"
-                f"{self.error or ''}"
-            ).strip()
+            return "The pending deletion request could not be read, so nothing was deleted."
         if self.status == "failed":
             return (
                 "The deletion could not be completed.\n"
-                "DZLL will try again at the next start.\n"
-                f"{self.error or ''}"
-            ).strip()
+                "DZLL will try again at the next start."
+            )
         return None
 
 

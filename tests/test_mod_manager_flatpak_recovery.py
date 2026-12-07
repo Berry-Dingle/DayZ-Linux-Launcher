@@ -81,7 +81,7 @@ def test_flatpak_wait_timeout_is_actionable(monkeypatch):
         threading.Event(), timeout_s=0,
     )
     assert not ok
-    assert error == "Flatpak Steam is still running. Close it, then Retry."
+    assert error == "Flatpak Steam is still running. Close it, then Retry. (DZLL-E0381)"
 
 
 def test_native_launch_uses_absolute_system_candidate_without_path_lookup():

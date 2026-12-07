@@ -55,6 +55,12 @@ def test_copied_texts_still_match_production():
     assert error_preview.JOIN_READINESS_PREFIX in _string_constants("join_prepare.py")
     assert error_preview.REAP_UNTRACKED_TEXT in _string_constants("mods_ui.py")
     mod_manager = _string_constants("mods_ui.py") | _string_constants("steam_ugc_backend.py")
+    flatpak = _string_constants("settings_ui.py") | _string_constants("mod_manager_recovery.py")
+    for _code, text in error_preview.FLATPAK_TEXTS:
+        assert text in flatpak, text
+    background = _string_constants("background_prepare.py")
+    assert any(s.startswith("Timed out waiting for Steam start permission for ") for s in background)
+    assert any(s.startswith("Could not obtain Steam start permission for ") for s in background)
     for _code, title, text in error_preview.MOD_MANAGER_TEXTS:
         assert text in mod_manager, text
         assert not title or title in mod_manager, title

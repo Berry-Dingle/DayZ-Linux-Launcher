@@ -174,11 +174,15 @@ class StartupImportResult:
                 "A permanent backup of the previous database was retained."
             )
         if self.status == "rolled_back":
-            return f"The replacement database could not be installed.\nThe previous learning database was restored.\n{self.error or ''}".strip()
+            return "The replacement database could not be installed.\nThe previous learning database was restored."
         if self.status == "rollback_failed":
-            return f"Database replacement and rollback verification failed.\nLearning is disabled for this launch.\n{self.error or ''}".strip()
+            return (
+                "The replacement database could not be installed, and DZLL could not "
+                "confirm the previous one was restored.\n"
+                "Learning is disabled for this launch."
+            )
         if self.status in {"pending_invalid", "apply_failed"}:
-            return f"The pending database replacement was not applied.\nThe current learning database was left unchanged.\n{self.error or ''}".strip()
+            return "The pending database replacement was not applied.\nThe current learning database was left unchanged."
         return None
 
 

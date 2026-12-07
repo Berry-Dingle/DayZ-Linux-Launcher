@@ -13,6 +13,7 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk, Pango, GLib, Gio
 
 from .config import IMAGES_DIR, APP_VERSION, RELEASES_URL
+from . import error_codes
 from .settings import save_settings, reset_settings, autodetect_workshop_dir
 from .sidebar_ui import store_sidebar_filter_toggle_states
 from .storage import save_last_played
@@ -259,7 +260,8 @@ class SettingsUI:
         self._mods_manager_gate_mode = "flatpak"
         warning["title"].set_text("Flatpak Steam detected")
         warning["message"].set_text(
-            str(message) if message else self._flatpak_recovery_intro_text()
+            error_codes.code_on_own_line(str(message))
+            if message else self._flatpak_recovery_intro_text()
         )
         warning["continue_button"].set_label("Retry" if retry else "Continue")
         warning["continue_button"].set_sensitive(
@@ -277,7 +279,8 @@ class SettingsUI:
         self._mods_manager_gate_mode = "mixed"
         warning["title"].set_text("Both Steam clients detected")
         warning["message"].set_text(
-            str(message) if message else self._mixed_steam_gate_text()
+            error_codes.code_on_own_line(str(message))
+            if message else self._mixed_steam_gate_text()
         )
         warning["continue_button"].set_label("Recheck")
         warning["continue_button"].set_sensitive(
@@ -436,10 +439,11 @@ class SettingsUI:
             if self._runtime_has_native_processes(runtime):
                 return self._show_mixed_steam_mod_manager_gate()
             return self._show_mixed_steam_mod_manager_gate(
-                message=(
+                message=error_codes.with_code_suffix(
                     "Flatpak Steam is still running.\n\n"
                     "Close Flatpak Steam, start native Steam only, then click "
-                    "Recheck."
+                    "Recheck.",
+                    error_codes.E0381,
                 ),
             )
         self._finish_mixed_mod_manager_recheck(cancel_event)
@@ -496,7 +500,7 @@ class SettingsUI:
                         self._finish_flatpak_recovery_failure,
                         generation,
                         cancel_event,
-                        "DZLL could not check Steam. Retry.",
+                        error_codes.with_code_suffix("DZLL could not check Steam. Retry.", error_codes.E0380),
                     )
                     return
                 if (
@@ -529,8 +533,10 @@ class SettingsUI:
                     exited, exit_error = wait_for_flatpak_steam_exit(cancel_event)
                     if not exited:
                         if exit_error != "cancelled":
-                            detail = exit_error or (
-                                "Flatpak Steam is still running. Close it, then Retry."
+                            detail = error_codes.ensure_code_suffix(
+                                exit_error
+                                or "Flatpak Steam is still running. Close it, then Retry.",
+                                error_codes.E0381,
                             )
                             if shutdown_errors:
                                 print(
@@ -569,7 +575,7 @@ class SettingsUI:
                         self._finish_flatpak_recovery_failure,
                         generation,
                         cancel_event,
-                        "DZLL could not reset Steam. Retry.",
+                        error_codes.with_code_suffix("DZLL could not reset Steam. Retry.", error_codes.E0382),
                     )
                     return
                 idle_event = inventory_idle[0] if inventory_idle else None
@@ -582,7 +588,7 @@ class SettingsUI:
                             self._finish_flatpak_recovery_failure,
                             generation,
                             cancel_event,
-                            "DZLL could not stop its Steam check. Retry.",
+                            error_codes.with_code_suffix("DZLL could not stop its Steam check. Retry.", error_codes.E0382),
                         )
                         return
 
@@ -600,11 +606,16 @@ class SettingsUI:
                     or prelaunch_runtime.flatpak_process_running
                 ):
                     message = (
-                        "Native Steam could not be started.\n"
-                        "Flatpak Steam opened instead."
+                        error_codes.with_code_suffix(
+                            "Native Steam could not be started.\nFlatpak Steam opened instead.",
+                            error_codes.E0384,
+                        )
                         if prelaunch_runtime is not None
                         and prelaunch_runtime.flatpak_process_running
-                        else "Steam started again before recovery completed. Retry."
+                        else error_codes.with_code_suffix(
+                            "Steam started again before recovery completed. Retry.",
+                            error_codes.E0383,
+                        )
                     )
                     GLib.idle_add(
                         self._finish_flatpak_recovery_failure,
@@ -624,7 +635,7 @@ class SettingsUI:
                         self._finish_flatpak_recovery_failure,
                         generation,
                         cancel_event,
-                        "Native Steam could not be started. Retry.",
+                        error_codes.with_code_suffix("Native Steam could not be started. Retry.", error_codes.E0385),
                     )
                     return
                 self._mods_manager_recovery_launch_generation = int(generation)
@@ -656,7 +667,7 @@ class SettingsUI:
                         self._finish_flatpak_recovery_failure,
                         generation,
                         cancel_event,
-                        "Native Steam could not start. Check it is installed, then Retry.",
+                        error_codes.with_code_suffix("Native Steam could not start. Check it is installed, then Retry.", error_codes.E0385),
                     )
                     return
                 status(
@@ -672,7 +683,7 @@ class SettingsUI:
                             self._finish_flatpak_recovery_failure,
                             generation,
                             cancel_event,
-                            ready_error,
+                            error_codes.ensure_code_suffix(ready_error, error_codes.E0386),
                         )
                     return
                 status(ModManagerRecoveryPhase.PREPARING_INVENTORY)
@@ -682,13 +693,16 @@ class SettingsUI:
                     cancel_event,
                     1,
                 )
-            except Exception:
+            except Exception as exc:
                 if not cancel_event.is_set():
+                    error_codes.log_error(error_codes.E0387, "Flatpak Steam switch", exc=exc)
                     GLib.idle_add(
                         self._finish_flatpak_recovery_failure,
                         generation,
                         cancel_event,
-                        "Steam recovery failed. Close Steam, then Retry.",
+                        error_codes.with_code_suffix(
+                            "Steam recovery failed. Close Steam, then Retry.", error_codes.E0387,
+                        ),
                     )
             finally:
                 GLib.idle_add(
@@ -758,6 +772,9 @@ class SettingsUI:
         self._clear_flatpak_recovery_retry_timer()
         self._mods_manager_recovery_phase = ModManagerRecoveryPhase.FAILED
         self._mods_manager_recovery_running = False
+        code = error_codes.trailing_code(message)
+        if code:
+            error_codes.log_error(code, f"Flatpak Steam switch: {message}")
         self._show_flatpak_mod_manager_recovery(message=message, retry=True)
         return False
 

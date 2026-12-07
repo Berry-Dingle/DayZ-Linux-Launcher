@@ -132,6 +132,9 @@ def _wait_for_native_steam_stopped(timeout_s: float = 45.0) -> bool:
 
 # User-facing Mod Manager failure texts (codes appended where shown).
 CHECK_FAILED_TEXT = "DZLL could not check mods with Steam."
+SHORTCUT_CLEANUP_FAILED_TEXT = error_codes.with_code_suffix(
+    "Shortcut cleanup failed", error_codes.E0375,
+)
 CLEANUP_STEAM_UNVERIFIED_TEXT = (
     "Could not verify that Steam is stopped. Local files were preserved."
 )
@@ -4364,7 +4367,7 @@ class ModsManagerOverlay:
                     if skip_count:
                         parts.append(f"Skipped local: {skip_count}")
                     if symlink_failures:
-                        parts.append("Shortcut cleanup failed")
+                        parts.append(SHORTCUT_CLEANUP_FAILED_TEXT)
                     summary = " · ".join(parts)
                     self._show_batch_steam_offline_interruption()
                 elif steam_issue:
@@ -4381,7 +4384,7 @@ class ModsManagerOverlay:
                     if skip_count:
                         parts.append(f"Skipped local: {skip_count}")
                     if symlink_failures:
-                        parts.append("Shortcut cleanup failed")
+                        parts.append(SHORTCUT_CLEANUP_FAILED_TEXT)
                     summary = " · ".join(parts)
                     self._show_batch_steam_issue_interruption()
                 elif stopped:
@@ -4396,7 +4399,7 @@ class ModsManagerOverlay:
                         parts.append(f"Failed: {failures}")
                     parts.append(f"Left: {remaining}")
                     if symlink_failures:
-                        parts.append("Shortcut cleanup failed")
+                        parts.append(SHORTCUT_CLEANUP_FAILED_TEXT)
                     summary = " · ".join(parts)
                 else:
                     parts = [f"Unsubscribed: {unsubscribed}"]
@@ -4410,11 +4413,16 @@ class ModsManagerOverlay:
                     if failures:
                         parts.append(f"Failed: {failures}")
                     if symlink_failures:
-                        parts.append("Shortcut cleanup failed")
+                        parts.append(SHORTCUT_CLEANUP_FAILED_TEXT)
                     summary = " · ".join(parts)
                 self.refresh(completion_status=summary)
                 return False
 
+            if symlink_failures:
+                error_codes.log_error(
+                    error_codes.E0375,
+                    f"DZLL mod links not removed after unsubscribe: {symlink_failures} mod(s)",
+                )
             GLib.idle_add(done)
 
         threading.Thread(target=worker, daemon=True).start()

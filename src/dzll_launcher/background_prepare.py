@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from enum import Enum
 import threading
 
+from . import error_codes
+
 from .join_prepare import prepare_required_mods
 from .mod_metadata import clean_display_mod_name
 from .preparation_contracts import (
@@ -360,10 +362,18 @@ class SingleServerBackgroundPreparation:
                             f"Steam start permission expired for {snapshot.name or snapshot.identity}."
                         ),
                     }.get(status, "Steam start was declined.")
+                    consent_error = str(consent_result.error or default_error)
+                    consent_code = {
+                        BackgroundConsentStatus.TIMEOUT: error_codes.E0312,
+                        BackgroundConsentStatus.ERROR: error_codes.E0313,
+                    }.get(status, "")
+                    if consent_code and not error_codes.trailing_code(consent_error):
+                        error_codes.log_error(consent_code, consent_error)
+                        consent_error = error_codes.with_code_suffix(consent_error, consent_code)
                     outcome = PreparationOutcome(
                         PreparationStatus.FAILED if failed else PreparationStatus.CANCELLED,
                         reason=reason,
-                        error=str(consent_result.error or default_error),
+                        error=consent_error,
                         backend="steam_client",
                     )
                     presenter.on_terminal(outcome)

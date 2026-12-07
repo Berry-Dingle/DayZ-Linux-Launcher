@@ -174,7 +174,9 @@ def test_invalid_json_displays_actual_validation_error(tmp_path, monkeypatch):
     value._begin_validation(source)
     assert shown
     assert shown[-1][0] == "Selected database validation failed"
-    assert "Invalid JSON" in shown[-1][1]
+    # Plain text with the code; the validator's reason goes to the log.
+    assert "Invalid JSON" not in shown[-1][1]
+    assert shown[-1][1] == ui.error_codes.with_code(ui.VALIDATION_FAILED_TEXT, "DZLL-E0631")
     assert not value._busy
 
 

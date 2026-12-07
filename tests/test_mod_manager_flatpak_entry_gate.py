@@ -297,7 +297,7 @@ def test_recovery_blocks_native_start_for_owned_unconfirmed_helper(monkeypatch):
         assert old_cancel.is_set()
         assert close_calls == ["close"]
         assert session in steam_ugc_backend._ACTIVE_UGC_SESSIONS
-        assert failures == ["DZLL could not reset Steam. Retry."]
+        assert failures == ["DZLL could not reset Steam. Retry. (DZLL-E0382)"]
     finally:
         process.alive = False
         session.close()
@@ -463,7 +463,7 @@ def test_flatpak_after_launch_fails_once_without_close_relaunch_loop(monkeypatch
         "wait_for_native_mod_manager_ready",
         lambda _cancel, **_kwargs: (
             False,
-            "Native Steam could not be started.\nFlatpak Steam opened instead.",
+            "Native Steam could not be started.\nFlatpak Steam opened instead. (DZLL-E0384)",
         ),
     )
     _install_immediate_threads(monkeypatch)
@@ -475,7 +475,7 @@ def test_flatpak_after_launch_fails_once_without_close_relaunch_loop(monkeypatch
         "mode": "flatpak",
         "message": (
             "Native Steam could not be started.\n"
-            "Flatpak Steam opened instead."
+            "Flatpak Steam opened instead. (DZLL-E0384)"
         ),
         "retry": True,
     }
@@ -734,7 +734,7 @@ def test_mixed_recheck_flatpak_only_remains_manual_recheck_without_steam_control
     assert ui.dialogs[0]["mode"] == "mixed"
     assert ui.dialogs[0]["message"] == (
         "Flatpak Steam is still running.\n\n"
-        "Close Flatpak Steam, start native Steam only, then click Recheck."
+        "Close Flatpak Steam, start native Steam only, then click Recheck. (DZLL-E0381)"
     )
     assert ui.opened == []
 

@@ -68,6 +68,8 @@ E0321 = _code("0321", "Mod download took too long")
 E0322 = _code("0322", "Steam did not start the mod download")
 
 # E04xx: server list, Direct Connect and saved servers
+E0312 = _code("0312", "Steam start permission timed out")
+E0313 = _code("0313", "Steam start permission failed")
 E0350 = _code("0350", "Mod list could not be loaded")
 E0351 = _code("0351", "Could not check mods with Steam")
 E0352 = _code("0352", "Steam closed during unsubscribe")
@@ -85,6 +87,15 @@ E0371 = _code("0371", "Cleanup check out of date")
 E0372 = _code("0372", "Steam could not be closed for cleanup")
 E0373 = _code("0373", "Local mod files could not be deleted")
 E0374 = _code("0374", "Steam could not be restarted after cleanup")
+E0375 = _code("0375", "Mod shortcuts could not be removed")
+E0380 = _code("0380", "Steam switch could not check Steam")
+E0381 = _code("0381", "Flatpak Steam did not close")
+E0382 = _code("0382", "Steam could not be reset for the switch")
+E0383 = _code("0383", "Steam started again during the switch")
+E0384 = _code("0384", "Flatpak Steam opened instead of native Steam")
+E0385 = _code("0385", "Native Steam could not be started for the switch")
+E0386 = _code("0386", "Native Steam not ready after the switch")
+E0387 = _code("0387", "Steam switch failed unexpectedly")
 E0401 = _code("0401", "Server list unavailable")
 E0403 = _code("0403", "Server list could not be updated")
 E0404 = _code("0404", "Server list could not be shown")
@@ -157,6 +168,12 @@ def ensure_code_suffix(text: str, code: str) -> str:
     if re.search(r"\(DZLL-E\d{4}\)\s*$", str(text or "")):
         return str(text)
     return with_code_suffix(text, code)
+
+
+def trailing_code(text: str) -> str:
+    """The ``DZLL-E…`` code a text ends with, or ""."""
+    match = re.search(r"\((DZLL-E\d{4})\)\s*$", str(text or ""))
+    return match.group(1) if match else ""
 
 
 def code_on_own_line(text: str) -> str:

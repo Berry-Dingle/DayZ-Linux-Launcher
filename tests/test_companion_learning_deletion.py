@@ -383,4 +383,6 @@ def test_notices_describe_the_outcome():
     assert "for 2 servers" in two.notice_body
     failed = deletion.StartupDeletionResult("failed", error="boom")
     assert failed.notice_title == "Server Companion learning data deletion not completed"
-    assert "try again at the next start" in failed.notice_body and "boom" in failed.notice_body
+    assert "try again at the next start" in failed.notice_body
+    # The technical reason goes to the log (notice detail), not the text.
+    assert "boom" not in failed.notice_body and failed.error == "boom"

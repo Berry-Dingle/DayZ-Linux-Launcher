@@ -11711,7 +11711,7 @@ class DZLLWindow(Gtk.ApplicationWindow):
             traceback.print_exc()
             settle(BackgroundConsentResult(
                 BackgroundConsentStatus.ERROR,
-                f"Could not schedule Steam start permission for {server_label}: {exc}",
+                f"Could not ask for Steam start permission for {server_label}.",
             ))
 
         timeout_s = max(

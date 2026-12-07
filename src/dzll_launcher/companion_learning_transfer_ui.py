@@ -52,6 +52,13 @@ logger = logging.getLogger(__name__)
 EXPORT_FAILED_TEXT = "The learning data could not be exported. Nothing was changed."
 
 
+
+VALIDATION_FAILED_TEXT = (
+    "DZLL could not use the selected file. It is not a valid Server Companion "
+    "learning database, or it could not be read. Nothing was changed. The log "
+    "file has the exact reason."
+)
+
 class CompanionLearningTransferController:
     """GTK orchestration only; validation and file transactions stay pure."""
 
@@ -416,8 +423,9 @@ class CompanionLearningTransferController:
         self._set_busy(False)
         if error or validated is None:
             self._show_message(
-                "Selected database validation failed", error or "Unknown validation error.",
+                "Selected database validation failed", VALIDATION_FAILED_TEXT,
                 error=True, code=error_codes.E0631,
+                detail=error or "unknown validation error",
             )
             return False
         try:

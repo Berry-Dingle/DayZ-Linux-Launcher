@@ -704,13 +704,17 @@ def prepare_required_mods(win, mods, workshop_dir, mod_management_enabled,
                 if bool(operation_cancel_event.is_set()):
                     err_msg = "Mod download cancelled"
                 elif not err_msg:
-                    backend_text = backend_error[0]
-                    if not backend_text or backend_text == "Mod download failed":
-                        backend_text = MOD_DOWNLOAD_FAILED_TEXT
-                    error_codes.log_error(
-                        error_codes.E0304, f"backend error: {backend_error[0] or 'none'}"
-                    )
-                    err_msg = error_codes.ensure_code_suffix(backend_text, error_codes.E0304)
+                    backend_text = str(backend_error[0] or "")
+                    if error_codes.trailing_code(backend_text):
+                        # Already a plain, coded message (e.g. a Steam check).
+                        err_msg = backend_text
+                    else:
+                        error_codes.log_error(
+                            error_codes.E0304, f"backend error: {backend_text or 'none'}"
+                        )
+                        err_msg = error_codes.with_code_suffix(
+                            MOD_DOWNLOAD_FAILED_TEXT, error_codes.E0304,
+                        )
 
                 try:
                     if manage_join_presence and getattr(win, "_discord", None):

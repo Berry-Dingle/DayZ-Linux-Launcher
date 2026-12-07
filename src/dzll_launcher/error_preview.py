@@ -483,19 +483,33 @@ def _transfer(title: str, body: str, code: str):
 
 
 def _transfer_validation(win) -> Shown:
-    from .companion_learning_transfer import (
-        ExternalLearningValidationError,
-        validate_external_learning_bytes,
-    )
+    from .companion_learning_transfer_ui import VALIDATION_FAILED_TEXT
 
-    try:
-        validate_external_learning_bytes(b"{}", source_filename="preview.json")
-        message = "Unknown validation error."
-    except ExternalLearningValidationError as exc:
-        message = str(exc)
     return _transfer(
-        "Selected database validation failed", message, error_codes.E0631
+        "Selected database validation failed", VALIDATION_FAILED_TEXT, error_codes.E0631
     )(win)
+
+
+def _flatpak_card(text: str, code: str):
+    """The Mod Manager Flatpak Steam card (stand-in), code on its own line."""
+    def show(win) -> Shown:
+        body = error_codes.code_on_own_line(error_codes.with_code_suffix(text, code))
+        return _stand_in(win, "Mod Manager Flatpak Steam card", "Flatpak Steam detected", body)
+    return show
+
+
+def _shortcut_cleanup(win) -> Shown:
+    from . import mods_ui
+
+    return _stand_in(win, "Mod Manager status line", "",
+                     f"Unsubscribed: 3 · {mods_ui.SHORTCUT_CLEANUP_FAILED_TEXT}")
+
+
+def _background_consent(text: str, code: str):
+    def show(win) -> Shown:
+        return _stand_in(win, "Background preparation status", "",
+                         error_codes.with_code_suffix(text, code))
+    return show
 
 
 def _alert_audio(text_name: str):
@@ -564,6 +578,18 @@ MOD_MANAGER_TEXTS = (
      "Steam reports the mod ready, but its Workshop content directory is missing."),
     (E.E0367, "Repair failed", "Repair failed unexpectedly. Try Repair Mod again."),
     (E.E0372, "", "Steam could not be closed. Local files were preserved."),
+)
+
+# Flatpak Steam switch texts copied from settings_ui / mod_manager_recovery.
+FLATPAK_TEXTS = (
+    (E.E0380, "DZLL could not check Steam. Retry."),
+    (E.E0381, "Flatpak Steam is still running. Close it, then Retry."),
+    (E.E0382, "DZLL could not reset Steam. Retry."),
+    (E.E0383, "Steam started again before recovery completed. Retry."),
+    (E.E0384, "Native Steam could not be started.\nFlatpak Steam opened instead."),
+    (E.E0385, "Native Steam could not start. Check it is installed, then Retry."),
+    (E.E0386, "Native Steam is not ready. Sign in, then Retry."),
+    (E.E0387, "Steam recovery failed. Close Steam, then Retry."),
 )
 
 UPDATE_TEXTS = (
@@ -681,6 +707,15 @@ def _build_previews() -> tuple[Preview, ...]:
         Preview(E.E0374, "Mod Manager", _mod_manager(
             "", "Steam closed · Cleaned up: 2 · Could not restart Steam", E.E0374, suffix=True)),
     ]
+    items += [
+        Preview(E.E0312, "Background preparation", _background_consent(
+            "Timed out waiting for Steam start permission for Example Server.", E.E0312)),
+        Preview(E.E0313, "Background preparation", _background_consent(
+            "Could not obtain Steam start permission for Example Server.", E.E0313)),
+        Preview(E.E0375, "Mod Manager", _shortcut_cleanup),
+    ]
+    for code, text in FLATPAK_TEXTS:
+        items.append(Preview(code, "Mod Manager", _flatpak_card(text, code)))
     for code, title, text in MOD_MANAGER_TEXTS:
         items.append(Preview(code, "Mod Manager", _mod_manager(
             title, text, code, suffix=(code == E.E0372))))
