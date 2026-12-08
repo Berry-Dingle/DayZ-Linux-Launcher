@@ -1,7 +1,14 @@
-dzll-launcher (0.6.0~rc1-1) UNRELEASED; urgency=medium
+dzll-launcher (0.6.0~rc1-1) noble; urgency=medium
 
-  * Development version. Placeholder; rewrite with the release notes at
-    release prep.
+  * Show the real ping for servers whose queries are answered by a nearby
+    proxy, and a wipe badge showing how old a server's reported wipe is.
+  * Server Companion: show restart schedules from DZLL server data
+    ("Unverified") until a restart is seen, then confirm them.
+  * One-click in-app updates through the system package manager, with
+    signed release checksums; depend on gpgv.
+  * Add Direct Connect, Region Filters and Close DZLL on Launch.
+  * Wait for Steam during mod downloads instead of a fixed time limit.
+  * Show error codes and write a log file.
 
  -- Berry Dingle <dzll-launcher@tutamail.com>  Tue, 08 Dec 2026 00:00:00 +0000
 

@@ -77,7 +77,11 @@ PYTHONPATH=%{buildroot}%{python3_sitelib} %{python3} -c "import dzll_launcher"
 
 %changelog
 * Tue Dec 08 2026 Berry Dingle <dzll-launcher@tutamail.com> - 0.6.0-0.rc1
-- Development version (placeholder; rewrite at release prep)
+- Real ping for proxied servers, wipe badge, Region Filters, Direct Connect
+- Server Companion: restart schedules from DZLL server data
+- One-click in-app updates with signed release checksums
+- Wait for Steam during mod downloads; error codes and a log file
+- Close DZLL on Launch
 
 * Tue Nov 17 2026 Berry Dingle <dzll-launcher@tutamail.com> - 0.5.0-0.beta
 - Refresh the rows actually visible in the server browser; add a status bar and news ticker
