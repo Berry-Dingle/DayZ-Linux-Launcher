@@ -16,7 +16,8 @@ from dzll_launcher import real_ping as rp
         (15, 105, True),     # KarmaKrew NA from the UK
         (7, 202, True),
         (40, 70, True),      # gap 30, 40 < 49
-        (15, 30, False),     # gap 15: small slip on a low ping
+        (12, 24, True),      # KarmaKrew EU from the UK: gap 12
+        (15, 23, False),     # gap 8: under the 10 ms minimum
         (50, 70, False),     # gap 20 but 50 >= 49
         (90, 100, False),
         (110, 100, False),   # A2S above ICMP is normal
@@ -277,3 +278,58 @@ def test_runner_after_shutdown_rejects():
     runner = rp.IcmpRunner(_FakeProber({}), lambda *_a: None, workers=1, max_per_second=0)
     runner.shutdown()
     assert runner.submit("1.1.1.1") is False
+
+
+def test_reliability_gate_normal_loss_is_reliable():
+    gate = rp.ReliabilityGate()
+    for i in range(rp.GATE_MIN_SAMPLE):
+        gate.add(i % 5 != 0)  # 20 % never answer, as on a working connection
+    assert gate.state == rp.GATE_RELIABLE
+
+
+def test_reliability_gate_mass_failure_is_unreliable_and_sticky():
+    gate = rp.ReliabilityGate()
+    for i in range(rp.GATE_MIN_SAMPLE):
+        gate.add(i == 0)
+    assert gate.state == rp.GATE_UNRELIABLE
+    for _ in range(100):
+        gate.add(True)
+    assert gate.state == rp.GATE_UNRELIABLE
+
+
+def test_reliability_gate_turns_unreliable_mid_session():
+    gate = rp.ReliabilityGate()
+    for _ in range(rp.GATE_WINDOW):
+        gate.add(True)
+    assert gate.state == rp.GATE_RELIABLE
+    for _ in range(rp.GATE_WINDOW // 2 + 1):
+        gate.add(False)
+    assert gate.state == rp.GATE_UNRELIABLE
+
+
+def test_reliability_gate_finalize_small_samples():
+    ok = rp.ReliabilityGate()
+    ok.add(True)
+    ok.add(False)
+    assert ok.state == rp.GATE_UNKNOWN
+    assert ok.finalize() == rp.GATE_RELIABLE
+    bad = rp.ReliabilityGate()
+    for _ in range(3):
+        bad.add(False)
+    assert bad.finalize() == rp.GATE_UNRELIABLE
+    assert rp.ReliabilityGate().finalize() == rp.GATE_UNKNOWN
+
+
+def test_wide_close_neighbour_group_uses_low_edge():
+    # Same /24 split across two sites (about 100 and 125 ms): use the low edge.
+    entries = [(f"172.111.51.{i}", "US", "Chicago", 400529, 100.0 + i) for i in range(1, 6)]
+    entries += [(f"172.111.51.{i}", "US", "Chicago", 400529, 125.0 + i) for i in range(10, 15)]
+    stats = rp.GroupStats(entries)
+    level, value = stats.estimate("172.111.51.147", "US", "Chicago", 400529)
+    assert level == "/24"
+    assert 100.0 <= value < 105.0
+
+
+def test_wide_country_group_is_still_skipped():
+    stats = _stats()
+    assert stats.estimate("50.0.0.1", "US", "Boise", 77) == (None, None)

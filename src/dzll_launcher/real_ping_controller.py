@@ -64,6 +64,10 @@ class RealPingController:
         self._startup_done = False
         self._startup_started_at = 0.0
         self._startup_stats = {"probed": 0, "blocked": 0, "proxied": 0}
+        self._startup_ips: set[str] = set()
+        # Results wait here until the gate decides whether pings work at all.
+        self._gate = rp.ReliabilityGate()
+        self._held: list[tuple] = []
         self._closed = False
         self._runner = None
         if self.enabled:
@@ -170,6 +174,7 @@ class RealPingController:
         to_probe = [ip for ip in list(self._ip_keys) if self._ip_needs_check(ip, now)]
         # Track every IP before submitting any: a result can come back at once.
         self._startup_pending = set(to_probe)
+        self._startup_ips = set(to_probe)
         self._startup_submitting = True
         queued = 0
         try:
@@ -187,7 +192,7 @@ class RealPingController:
 
     def visible_tick(self, keys) -> int:
         """One fresh ICMP echo for proxied servers in view, plus any unchecked candidates."""
-        if not self.enabled or self._closed:
+        if not self.enabled or self._closed or self._gate.state == rp.GATE_UNRELIABLE:
             return 0
         now = time.time()
         queued = 0
@@ -212,22 +217,49 @@ class RealPingController:
     def _apply_result(self, ip: str, ms) -> bool:
         if self._closed:
             return False
-        a2s = self._ip_typical_a2s(ip)
-        verdict = rp.verdict_for(a2s, ms)
-        self.cache.record(ip, ms, verdict)
-        self._stats_dirty = True
+        before = self._gate.state
+        state = self._gate.add(ms is not None)
+        if state == rp.GATE_UNKNOWN:
+            self._held.append((ip, ms))
+        else:
+            if before != state:
+                self._on_gate_decided(before, state)
+            if state == rp.GATE_RELIABLE:
+                self._commit_result(ip, ms)
         if ip in self._startup_pending:
             self._startup_pending.discard(ip)
+            if not self._startup_pending and not self._startup_submitting:
+                self._complete_startup_check()
+        return False
+
+    def _on_gate_decided(self, before: str, state: str) -> None:
+        held, self._held = self._held, []
+        if state == rp.GATE_RELIABLE:
+            for held_ip, held_ms in held:
+                self._commit_result(held_ip, held_ms)
+            return
+        gate = self._gate
+        self._log(
+            f"[REAL-PING] pings unreliable this session answered={gate.answered} "
+            f"failed={gate.failed}; nothing learned, cached results kept"
+        )
+
+    def _commit_result(self, ip: str, ms) -> None:
+        rec = self.cache.get(ip)
+        if ms is None and rec is not None and rec["icmp"] is not None:
+            # One missed echo never overwrites a real ping we already know.
+            self.cache.mark_checked(ip)
+            return
+        verdict = rp.verdict_for(self._ip_typical_a2s(ip), ms)
+        self.cache.record(ip, ms, verdict)
+        self._stats_dirty = True
+        if ip in self._startup_ips:
             self._startup_stats["probed"] += 1
             if verdict == rp.BLOCKED:
                 self._startup_stats["blocked"] += 1
             elif verdict == rp.PROXIED:
                 self._startup_stats["proxied"] += 1
-            if not self._startup_pending and not self._startup_submitting:
-                self._complete_startup_check()
-                return False
         self._refresh_ip_rows(ip)
-        return False
 
     def _refresh_ip_rows(self, ip: str) -> None:
         keys = list(self._ip_keys.get(ip, ()))
@@ -263,6 +295,10 @@ class RealPingController:
     def _complete_startup_check(self) -> None:
         if self._startup_done:
             return
+        before = self._gate.state
+        state = self._gate.finalize()
+        if before != state:
+            self._on_gate_decided(before, state)
         self._startup_done = True
         self._maybe_rebuild_stats(force=True)
         self._refresh_all_rows()
@@ -273,7 +309,7 @@ class RealPingController:
         stats = self._startup_stats
         self._log(
             f"[REAL-PING] startup check done probed={stats['probed']} proxied={stats['proxied']} "
-            f"blocked={stats['blocked']} elapsed={elapsed:.1f}s"
+            f"blocked={stats['blocked']} pings={self._gate.state} elapsed={elapsed:.1f}s"
         )
         self.cache.save()
         if self._on_startup_check_done is not None:

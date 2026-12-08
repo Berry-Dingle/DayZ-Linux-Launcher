@@ -284,3 +284,41 @@ def test_live_results_show_real_ping_after_startup_check(tmp_path):
     assert obj.ping == 105                      # stays real on later results
     assert host.live[key]["hide_high_ping"] is True
     assert DZLLWindow._real_ping_last_raw(host, key, obj) == 14
+
+
+def test_startup_check_with_pings_failing_everywhere_learns_nothing(tmp_path):
+    # VPN on: almost nothing answers. Known verdicts stay, nothing new is cached.
+    log = []
+    first, rows, _w, _r = _controller(tmp_path, {"172.111.51.131": 105.0})
+    _add(first, rows, "proxied", "172.111.51.131", 15)
+    first.start_startup_check()
+    first.shutdown()
+
+    values = {"10.0.0.1": 30.0}  # one lucky reply among 30 probes
+    controller, rows, writes, runners = _controller(tmp_path, values)
+    controller._log = log.append
+    _add(controller, rows, "proxied", "172.111.51.131", 15)
+    for i in range(30):
+        _add(controller, rows, f"n{i}", f"10.0.0.{i}", 12, country="DE", city="Berlin", asn=7)
+    controller.start_startup_check()
+
+    assert controller._gate.state == rp.GATE_UNRELIABLE
+    assert controller.cache.get("172.111.51.131")["v"] == rp.PROXIED
+    assert controller.cache.get("172.111.51.131")["icmp"] == 105.0
+    assert all(controller.cache.get(f"10.0.0.{i}") is None for i in range(30))
+    assert rows["proxied"].ping == 105  # cached real ping still shown
+    assert any("pings unreliable" in line for line in log)
+    runners[0].submitted.clear()
+    assert controller.visible_tick(["proxied", "n1"]) == 0
+    assert runners[0].submitted == []
+
+
+def test_missed_echo_keeps_a_known_real_ping(tmp_path):
+    controller, rows, writes, runners = _controller(tmp_path, {"172.111.51.131": 105.0})
+    _add(controller, rows, "proxied", "172.111.51.131", 15)
+    controller.start_startup_check()
+    runners[0].prober.values.pop("172.111.51.131")
+    controller.visible_tick(["proxied"])
+    assert controller.cache.get("172.111.51.131")["v"] == rp.PROXIED
+    assert controller.cache.get("172.111.51.131")["icmp"] == 105.0
+    assert rows["proxied"].ping == 105

@@ -41,7 +41,7 @@ from .atomic_json import atomic_write_json
 
 CANDIDATE_ABS_MS = 40
 CANDIDATE_REL = 0.7
-FAKE_MIN_GAP_MS = 20
+FAKE_MIN_GAP_MS = 10
 FAKE_RATIO = 0.7
 VERDICT_TTL_S = 7 * 86400
 CACHE_PRUNE_AGE_S = 30 * 86400
@@ -295,6 +295,10 @@ class RealPingCache:
         self._session_checked.add(ip)
         self._dirty = True
 
+    def mark_checked(self, ip: str) -> None:
+        """Count ``ip`` as probed this session without changing its record."""
+        self._session_checked.add(str(ip or ""))
+
     def checked_this_session(self, ip: str) -> bool:
         return str(ip or "") in self._session_checked
 
@@ -329,8 +333,65 @@ def verdict_for(a2s_ms: float | None, icmp_ms: float | None) -> str:
 
 
 # --------------------------------------------------------------------------
+# Session reliability
+# --------------------------------------------------------------------------
+
+GATE_UNKNOWN = "unknown"
+GATE_RELIABLE = "reliable"
+GATE_UNRELIABLE = "unreliable"
+GATE_MIN_SAMPLE = 20
+GATE_WINDOW = 40
+GATE_MAX_FAIL_RATIO = 0.5
+
+
+class ReliabilityGate:
+    """Decides whether this session's ICMP results can be trusted.
+
+    On a working connection roughly 12-21 % of probed IPs never answer. When
+    far more fail (a VPN or firewall dropping echo requests), results say
+    nothing about the servers, so the session learns nothing. Unreliable is
+    sticky for the session.
+    """
+
+    def __init__(self) -> None:
+        self.state = GATE_UNKNOWN
+        self._recent: list[bool] = []
+        self.answered = 0
+        self.failed = 0
+
+    def _fail_ratio(self) -> float:
+        return self._recent.count(False) / len(self._recent) if self._recent else 0.0
+
+    def add(self, answered: bool) -> str:
+        if answered:
+            self.answered += 1
+        else:
+            self.failed += 1
+        if self.state == GATE_UNRELIABLE:
+            return self.state
+        self._recent.append(bool(answered))
+        if len(self._recent) > GATE_WINDOW:
+            self._recent.pop(0)
+        if len(self._recent) >= GATE_MIN_SAMPLE:
+            self.state = GATE_UNRELIABLE if self._fail_ratio() > GATE_MAX_FAIL_RATIO else GATE_RELIABLE
+        return self.state
+
+    def finalize(self) -> str:
+        """Decide from a small sample (end of the startup check)."""
+        if self.state == GATE_UNKNOWN and self._recent:
+            self.state = GATE_UNRELIABLE if self._fail_ratio() > GATE_MAX_FAIL_RATIO else GATE_RELIABLE
+        return self.state
+
+
+# --------------------------------------------------------------------------
 # Estimates
 # --------------------------------------------------------------------------
+
+
+# Wide close-neighbour groups (same /24, or same provider + city) fall back to
+# their 10th percentile instead of being skipped.
+LOW_EDGE_LEVELS = ("/24", "asn+city")
+LOW_EDGE_MIN_MEMBERS = 5
 
 
 class GroupStats:
@@ -394,6 +455,10 @@ class GroupStats:
             if len(vals) < need:
                 continue
             if len(vals) >= 3 and _percentile(vals, 0.9) - _percentile(vals, 0.1) > GROUP_MAX_SPREAD_MS:
+                if name in LOW_EDGE_LEVELS and len(vals) >= LOW_EDGE_MIN_MEMBERS:
+                    # Close neighbours split across sites: the low edge is the
+                    # most we can safely claim, and it can only err low.
+                    return name, float(_percentile(vals, 0.1))
                 continue
             return name, float(statistics.median(vals))
         return None, None
