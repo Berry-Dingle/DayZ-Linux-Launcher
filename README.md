@@ -13,7 +13,8 @@ Join the DZLL Discord for help, feedback, testing, and community discussion: htt
 ## 📦 Requirements
 
 - 64-bit x86_64 Linux (packages are provided for Fedora 44 and 45, Ubuntu 24.04 and 26.04, Debian 13, and Arch Linux; other distributions may use the source install below)
-- Python 3.10 or newer
+- Python 3.12 or newer
+- GTK 4.14 or newer (with its Python bindings, PyGObject)
 - Native Steam (with DayZ installed)
 - Flatpak Steam is unsupported — use native Steam
 - DayZ must have been launched at least once to create the files DZLL needs
@@ -24,7 +25,7 @@ Join the DZLL Discord for help, feedback, testing, and community discussion: htt
 
 ## 🚀 Install DZLL
 
-Prebuilt beta packages are provided in the GitHub release for Fedora 44 and 45
+Prebuilt packages are provided in the GitHub release for Fedora 44 and 45
 x86_64 (RPM), Ubuntu 24.04 LTS, Ubuntu 26.04 LTS and Debian 13 amd64 (one DEB;
 Debian 12 is not supported), and Arch Linux x86_64. Verify downloads with
 `SHA256SUMS` before installing. The Fedora source RPM is for rebuilding the
@@ -112,7 +113,7 @@ cd ~/DayZLinuxLauncher
 # Replace with the downloaded tagged source archive path
 tar -xzf ~/Downloads/dzll-tagged-source.tar.gz
 
-cd DayZ-Linux-Launcher-0.5.0-beta
+cd DayZ-Linux-Launcher-0.6.0-rc1
 ```
 
 ---
@@ -231,6 +232,8 @@ When you click **Join**:
 3. Creates symlinks into DayZ Launcher watch folder
 4. Updates preset (`dayz.defaultpreset2`)
 5. Launches DayZ via Steam
+6. If **Close DZLL on Launch** is on (Settings > Launch), DZLL closes once
+   DayZ itself has started. If DayZ doesn't start, DZLL stays open.
 
 ### 🔌 Direct Connect
 
@@ -293,6 +296,14 @@ You likely missed system packages.
 
 Reinstall your distro section above.
 
+DZLL needs **GTK 4.14+**. Check the version with:
+
+```bash
+python3 -c "import gi; gi.require_version('Gtk', '4.0'); from gi.repository import Gtk; print(Gtk.get_major_version(), Gtk.get_minor_version())"
+```
+
+Older releases such as Debian 12 (GTK 4.8) are not supported.
+
 ---
 
 ### ❌ Python version too old
@@ -301,7 +312,7 @@ Reinstall your distro section above.
 python3 --version
 ```
 
-Must be **3.10+**
+Must be **3.12+**
 
 ---
 
