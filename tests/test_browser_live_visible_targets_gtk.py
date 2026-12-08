@@ -97,7 +97,10 @@ def _rows_on_screen(window):
     """Row numbers read from name labels of rows overlapping the viewport.
 
     Identifies rows by their rendered text, independently of the tracker's
-    list-item positions.
+    list-item positions. Measures the cell's content widget, not the GTK
+    cell itself: the cell also covers the row's blank top padding (it is
+    pulled up over it for the wipe badge), and a row showing only that
+    strip at the viewport edge is not on screen.
     """
     height = window.scroller.get_height()
     found = set()
@@ -113,10 +116,12 @@ def _rows_on_screen(window):
         text = widget.get_text()
         if not text.startswith("Visible Target "):
             continue
-        cell = widget.get_parent()
-        while cell is not None and cell.get_css_name() != "cell":
-            cell = cell.get_parent()
-        ok, rect = (cell or widget).compute_bounds(window.scroller)
+        content = widget
+        while content.get_parent() is not None and content.get_parent().get_css_name() != "cell":
+            content = content.get_parent()
+        if content.get_parent() is None:
+            content = widget
+        ok, rect = content.compute_bounds(window.scroller)
         if ok and rect.get_y() + rect.get_height() > 0 and rect.get_y() < height:
             found.add(int(text.split()[-1]))
     return sorted(found)
