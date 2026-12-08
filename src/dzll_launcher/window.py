@@ -190,6 +190,7 @@ from .news_feed import NewsFeedController
 from .news_ticker_ui import NewsTickerSection
 from .bound_row_tracker import BoundRowTracker
 from .startup_ui import build_startup_overlay
+from .wipe_badge import parse_wipe
 
 from .workshop_mods import (
     parse_unresolved_mod_names,
@@ -6377,6 +6378,7 @@ class DZLLWindow(Gtk.ApplicationWindow):
             name=name, country=country, ip=ip, gport=gport, qport=qport,
             mod_count=cnt, mods_preview=preview, mods_json=mods_json,
             mods_unresolved=parse_unresolved_mod_names(dbrow.get("mods_unresolved")) or None,
+            wipe=parse_wipe(dbrow.get("wipe_reported_at"), dbrow.get("wipe_basis")),
             time=time_str, timewarp=timewarp, night_timewarp=night_timewarp,
             played=played_disp, map_name=map_name, players=players,
             max_players=maxp, ping=ping_db, bm_rank=bm_rank,
@@ -7029,6 +7031,7 @@ class DZLLWindow(Gtk.ApplicationWindow):
                 mods_preview=preview,
                 mods_json=mods_json,
                 mods_unresolved=parse_unresolved_mod_names(dbrow.get("mods_unresolved")) or None,
+                wipe=parse_wipe(dbrow.get("wipe_reported_at"), dbrow.get("wipe_basis")),
                 time=time_str,
                 timewarp=timewarp,
                 night_timewarp=night_timewarp,

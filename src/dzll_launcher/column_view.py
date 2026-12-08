@@ -23,6 +23,13 @@ from .ui_row import (
     row_stable_display,
     time_speed_texture,
 )
+from .wipe_badge import (
+    TIER_FRESH,
+    TIER_RECENT,
+    wipe_age_days,
+    wipe_age_tier,
+    wipe_tooltip_text,
+)
 
 
 _META_WIDTHS = {
@@ -1810,6 +1817,91 @@ def _bind_required_mods_popover_target(
         _popdown_required_mods_popover(widget)
 
 
+# Wipe badge: a triangle in the name cell's top-right corner, coloured by how
+# long ago the wipe was reported (wipe_badge.py). Drawn with cairo so it stays
+# sharp at any scale; the W is a stroked path, not font text.
+WIPE_BADGE_SIZE = 20
+# Extra end margin on the name label while the badge shows, so the text never
+# runs under the triangle.
+WIPE_NAME_CLEARANCE = 10
+_WIPE_TIER_RGB = {
+    TIER_FRESH: (0x3F / 255, 0xAE / 255, 0x55 / 255),
+    TIER_RECENT: (0xD6 / 255, 0xA9 / 255, 0x4F / 255),
+}
+_WIPE_STALE_RGB = (0xE0 / 255, 0x4B / 255, 0x4B / 255)
+_WIPE_W_RGB = (0x0D / 255, 0x0E / 255, 0x10 / 255)
+# W stroke on a 20 px badge, inside the triangle (every point has y < x).
+_WIPE_W_POINTS = ((10.6, 2.4), (12.3, 7.6), (14.5, 3.6), (16.7, 7.6), (18.4, 2.4))
+
+
+def _draw_wipe_badge(area, cr, width, height, _data=None) -> None:
+    wipe = getattr(area, "_dzll_wipe", None)
+    if not wipe:
+        return
+    side = float(min(width, height))
+    left = float(width) - side
+    tier = wipe_age_tier(wipe_age_days(*wipe))
+    cr.move_to(left, 0)
+    cr.line_to(left + side, 0)
+    cr.line_to(left + side, side)
+    cr.close_path()
+    cr.set_source_rgb(*_WIPE_TIER_RGB.get(tier, _WIPE_STALE_RGB))
+    cr.fill()
+    scale = side / WIPE_BADGE_SIZE
+    first, *rest = _WIPE_W_POINTS
+    cr.move_to(left + first[0] * scale, first[1] * scale)
+    for x, y in rest:
+        cr.line_to(left + x * scale, y * scale)
+    cr.set_line_width(1.5 * scale)
+    cr.set_line_join(1)  # cairo.LINE_JOIN_ROUND
+    cr.set_line_cap(1)   # cairo.LINE_CAP_ROUND
+    cr.set_source_rgb(*_WIPE_W_RGB)
+    cr.stroke()
+
+
+def _on_wipe_badge_query_tooltip(widget, x, y, _keyboard_mode, tooltip) -> bool:
+    wipe = getattr(widget, "_dzll_wipe", None)
+    if not wipe:
+        return False
+    width = widget.get_width()
+    side = min(width, widget.get_height())
+    # Only the triangle answers, not the empty lower-left half of the square.
+    if not _keyboard_mode and y > x - (width - side):
+        return False
+    tooltip.set_text(wipe_tooltip_text(*wipe))
+    return True
+
+
+def new_wipe_badge() -> Gtk.DrawingArea:
+    badge = Gtk.DrawingArea()
+    badge.set_content_width(WIPE_BADGE_SIZE)
+    badge.set_content_height(WIPE_BADGE_SIZE)
+    badge.set_halign(Gtk.Align.END)
+    badge.set_valign(Gtk.Align.START)
+    badge.add_css_class("dzll-wipe-badge")
+    badge._dzll_wipe = None
+    badge.set_draw_func(_draw_wipe_badge)
+    badge.connect("query-tooltip", _on_wipe_badge_query_tooltip)
+    badge.set_has_tooltip(True)
+    badge.set_visible(False)
+    return badge
+
+
+def _bind_wipe_badge(cell, obj, perf_metrics=None) -> None:
+    badge = getattr(cell, "_dzll_wipe_badge", None)
+    if badge is None:
+        return
+    wipe = obj.wipe if isinstance(obj, ServerObject) else None
+    if wipe != badge._dzll_wipe:
+        badge._dzll_wipe = wipe
+        badge.queue_draw()
+    _set_visible_if_changed(badge, wipe is not None, perf_metrics)
+    name_label = cell._dzll_name_label
+    margin = WIPE_NAME_CLEARANCE if wipe is not None else 0
+    if name_label.get_margin_end() != margin:
+        name_label.set_margin_end(margin)
+
+
 def _bind_name_status(cell, obj: ServerObject | None, perf_metrics=None, *, light=False) -> None:
     official = isinstance(obj, ServerObject) and bool(obj.official)
     locked = isinstance(obj, ServerObject) and bool(obj.password) and not official
@@ -1824,6 +1916,7 @@ def _bind_name_status(cell, obj: ServerObject | None, perf_metrics=None, *, ligh
     if badge is not None:
         badge.set_visible(official)
         _set_lazy_tooltip(badge, "Official Server" if official else None)
+    _bind_wipe_badge(cell, obj, perf_metrics)
 
 
 def _bind_name_cell(cell: Gtk.Box, obj: ServerObject | None, perf_metrics=None) -> None:
@@ -2099,9 +2192,21 @@ def _make_name_factory(perf_metrics=None, drag_light=None, bound_rows=None):
 
         content.append(top)
         content.append(bottom)
-        outer.append(content)
+        # The overlay spans the whole cell (content margins included), so the
+        # wipe badge sits in the cell's top-right corner; CSS pulls it up over
+        # the row's top padding. It is not measured, so row height is unchanged.
+        corner = Gtk.Overlay()
+        corner.set_hexpand(True)
+        corner.set_vexpand(True)
+        corner.set_halign(Gtk.Align.FILL)
+        corner.set_valign(Gtk.Align.FILL)
+        corner.set_child(content)
+        wipe_badge = new_wipe_badge()
+        corner.add_overlay(wipe_badge)
+        outer.append(corner)
         outer._dzll_lock_label = lock_label
         outer._dzll_official_badge = official_badge
+        outer._dzll_wipe_badge = wipe_badge
         outer._dzll_name_label = name_label
         outer._dzll_perspective_label = perspective_label
         outer._dzll_flag_label = flag_label

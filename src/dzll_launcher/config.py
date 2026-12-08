@@ -23,7 +23,7 @@ RELEASE_SIGNING_FINGERPRINT = "77FCFE27CEFB4BC4024BC6AD46D98116BBFF886A"
 # ----------------------------
 # WINDOW (LOCKED)
 # ----------------------------
-WINDOW_DEFAULT_SIZE = (1200, 754)
+WINDOW_DEFAULT_SIZE = (1240, 754)
 
 # ----------------------------
 # TWEAKABLES (LOCKED LAYOUT)

@@ -495,6 +495,9 @@ class ServerObject(GObject.Object):
     # Mods the server sends without a Workshop ID that the DB could not
     # prove (DB ``mods_unresolved``): a tuple of names, or None.
     mods_unresolved = GObject.Property(type=object, default=None)
+    # Wipe badge (DB ``wipe_reported_at`` and ``wipe_basis``, see wipe_badge.py):
+    # a validated ``(reported_at, basis)`` tuple, or None for no badge.
+    wipe = GObject.Property(type=object, default=None)
 
     time = GObject.Property(type=str, default="")
     timewarp = GObject.Property(type=object, default=None)

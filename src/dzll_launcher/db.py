@@ -146,6 +146,11 @@ def read_servers_from_db() -> list:
         geo_columns = ", ".join(
             name if name in columns else f"NULL AS {name}" for name in ("city", "asn", "asn_org")
         )
+        # Optional wipe badge columns (Forge): display only.
+        wipe_columns = ", ".join(
+            name if name in columns else f"NULL AS {name}"
+            for name in ("wipe_reported_at", "wipe_basis")
+        )
         cur.execute(f"""
             SELECT
                 ip, gport, qport,
@@ -157,7 +162,8 @@ def read_servers_from_db() -> list:
                 country, ping, bm_rank,
                 {official_column},
                 {unresolved_column},
-                {geo_columns}
+                {geo_columns},
+                {wipe_columns}
             FROM servers
             ORDER BY players DESC, ping ASC
         """)

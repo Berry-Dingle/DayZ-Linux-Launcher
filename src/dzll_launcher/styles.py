@@ -1589,6 +1589,28 @@ def get_app_css(
           border-right: 1px solid @dzll_divider;
         }}
 
+        /* Wipe badge: cells clip their children, so each cell reaches up
+           over the row's top padding (row padding-top: 4px, Ubuntu 2px) with
+           a matching padding; content and row height do not move. The badge
+           is then pulled up into that padding to meet the divider above. */
+        .dzll-column-view row > cell {{
+          margin-top: -4px;
+          padding-top: 4px;
+        }}
+
+        .dzll-platform-ubuntu .dzll-column-view row > cell {{
+          margin-top: -2px;
+          padding-top: 2px;
+        }}
+
+        .dzll-column-view .dzll-wipe-badge {{
+          margin-top: -4px;
+        }}
+
+        .dzll-platform-ubuntu columnview.dzll-column-view .dzll-wipe-badge {{
+          margin-top: -2px;
+        }}
+
         .dzll-column-view button.dzll-column-fav-button {{
           padding: 0;
           min-height: 0;
