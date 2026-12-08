@@ -125,8 +125,8 @@ def test_general_settings_actions_share_horizontal_size_group():
     assert 'Gtk.Button(label="Clear Played History")' in settings
     assert 'Gtk.Button(label="Update Server Database")' in settings
     assert "Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)" in settings
-    assert "_general_action_button_size_group.add_widget(btn)" in settings
-    assert "_general_action_button_size_group.add_widget(update_db_btn)" in settings
+    assert "_settings_action_width_group().add_widget(btn)" in settings
+    assert "_settings_action_width_group().add_widget(update_db_btn)" in settings
 
 
 def test_selected_and_hovered_settings_rows_share_seven_pixel_radius():

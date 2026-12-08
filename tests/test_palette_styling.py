@@ -719,8 +719,8 @@ def test_approved_geometry_is_limited_to_specific_styling_hooks():
 
     settings_source = (ROOT / "src/dzll_launcher/settings_ui.py").read_text(encoding="utf-8")
     assert "Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)" in settings_source
-    assert "_general_action_button_size_group.add_widget(btn)" in settings_source
-    assert "_general_action_button_size_group.add_widget(update_db_btn)" in settings_source
+    assert "_settings_action_width_group().add_widget(btn)" in settings_source
+    assert "_settings_action_width_group().add_widget(update_db_btn)" in settings_source
 
     sidebar_source = (ROOT / "src/dzll_launcher/sidebar_ui.py").read_text(encoding="utf-8")
     assert "sidebar_frame.set_size_request(SIDEBAR_WIDTH, -1)" in sidebar_source

@@ -1417,6 +1417,18 @@ class SettingsUI:
         self._win._settings_widgets[key] = cb
         return cb
 
+    def _settings_action_width_group(self) -> Gtk.SizeGroup:
+        """One width for the Settings action buttons, across all pages.
+
+        Its widest member is the Server Companion learning grid, so every
+        action button matches "Delete All Learned Data" (which spans that
+        grid). Export/Import, Browse and Reset To Defaults are not members."""
+        group = getattr(self, "_settings_action_button_size_group", None)
+        if group is None:
+            group = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
+            self._settings_action_button_size_group = group
+        return group
+
     def _settings_page_general(self) -> Gtk.Widget:
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         box.append(self._settings_section_header("General"))
@@ -1460,6 +1472,8 @@ class SettingsUI:
         learning_actions.attach(import_learning_btn, 1, 0, 1, 1)
         learning_actions.attach(delete_learning_btn, 0, 1, 2, 1)
         learning_box.append(learning_actions)
+        # The grid, not the Delete button: Delete is drawn at the grid's width.
+        self._settings_action_width_group().add_widget(learning_actions)
 
         pending_learning_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         pending_learning_box.set_visible(False)
@@ -1532,9 +1546,8 @@ class SettingsUI:
         update_db_btn.connect("clicked", lambda _b: self._win._manual_update_server_database())
         box.append(update_db_btn)
 
-        self._general_action_button_size_group = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
-        self._general_action_button_size_group.add_widget(btn)
-        self._general_action_button_size_group.add_widget(update_db_btn)
+        self._settings_action_width_group().add_widget(btn)
+        self._settings_action_width_group().add_widget(update_db_btn)
         return box
 
     def _settings_page_launch(self) -> Gtk.Widget:
@@ -1635,6 +1648,7 @@ class SettingsUI:
         btn = Gtk.Button(label="Manage Installed Mods")
         btn.set_halign(Gtk.Align.START)
         attach_pointer_cursor(btn)
+        self._settings_action_width_group().add_widget(btn)
         box.append(btn)
         btn.connect("clicked", lambda *_: self.open_mods_manager())
 
@@ -1693,8 +1707,9 @@ class SettingsUI:
 
         center_box = Gtk.Box(halign=Gtk.Align.CENTER)
         center_box.append(btn_updates)
-        btn_updates.set_margin_start(10)
-        btn_updates.set_margin_end(10)
+        # No side margins: a size group counts them, which would make this
+        # button narrower than the other action buttons.
+        self._settings_action_width_group().add_widget(btn_updates)
         box.append(center_box)
 
         box.append(hr())
