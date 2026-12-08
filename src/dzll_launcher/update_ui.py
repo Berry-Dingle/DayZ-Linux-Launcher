@@ -12,7 +12,7 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import GLib, Gtk, Gio, Pango
 
 from . import app_log, error_codes, update_install, update_package
-from .config import APP_VERSION
+from .config import APP_VERSION, display_version
 from .config import RELEASES_URL
 from .update_check import is_newer_release
 from .settings import save_settings
@@ -232,7 +232,7 @@ class UpdateUI:
         self._show_state(
             "offer",
             "A New Version Of DZLL Is Available:",
-            f"Version {tag} can be installed via the button below.",
+            f"Version {display_version(tag)} can be installed via the button below.",
             self._offer_buttons(),
         )
 
@@ -331,7 +331,7 @@ class UpdateUI:
         self._show_state(
             "downloading",
             "Downloading Update",
-            f"Downloading version {tag}\u2026",
+            f"Downloading version {display_version(tag)}\u2026",
             [("CANCEL", self.cancel_update, False)],
             progress=True,
         )
@@ -343,7 +343,7 @@ class UpdateUI:
             self.progress_bar.set_fraction(min(1.0, done / total))
         if self.update_sub_lbl:
             self.update_sub_lbl.set_text(
-                f"Downloading version {tag}: {done / 1048576:.1f} of {total / 1048576:.1f} MB"
+                f"Downloading version {display_version(tag)}: {done / 1048576:.1f} of {total / 1048576:.1f} MB"
             )
 
     def _on_ready(self, prepared, target):
@@ -353,7 +353,7 @@ class UpdateUI:
             # No system approval prompt available: the user installs it.
             self._show_manual(
                 "Update Ready To Install",
-                f"Version {prepared.tag} was downloaded and verified.\n"
+                f"Version {display_version(prepared.tag)} was downloaded and verified.\n"
                 "Install it by running this command in a terminal:",
                 prepared.manual_command,
             )
@@ -482,7 +482,7 @@ class UpdateUI:
         self._show_state(
             "waiting",
             "Update Ready To Install",
-            f"Version {prepared.tag} was downloaded and verified.\n"
+            f"Version {display_version(prepared.tag)} was downloaded and verified.\n"
             f"It can be installed when {blocker} has finished.",
             [("INSTALL AND RESTART", self.install_now, True)],
         )
@@ -511,7 +511,7 @@ class UpdateUI:
             self._show_state(
                 "result",
                 "DZLL Has Been Updated",
-                f"You are now running version {APP_VERSION}.",
+                f"You are now running version {display_version(APP_VERSION)}.",
                 [("OK", self.close_for_session, True)],
             )
         elif status == update_install.DRY_RUN:
@@ -525,7 +525,7 @@ class UpdateUI:
             self._show_state(
                 "result",
                 "Update Not Installed",
-                f"The install was not approved. You are still on version {APP_VERSION}.",
+                f"The install was not approved. You are still on version {display_version(APP_VERSION)}.",
                 retry,
             )
         elif status == update_install.FILE_CHANGED:

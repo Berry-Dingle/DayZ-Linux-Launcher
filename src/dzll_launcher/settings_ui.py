@@ -12,7 +12,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk, Pango, GLib, Gio
 
-from .config import IMAGES_DIR, APP_VERSION, RELEASES_URL
+from .config import IMAGES_DIR, APP_VERSION, RELEASES_URL, display_version
 from . import error_codes
 from .settings import save_settings, reset_settings, autodetect_workshop_dir
 from .sidebar_ui import store_sidebar_filter_toggle_states
@@ -1679,7 +1679,7 @@ class SettingsUI:
         box.append(self._settings_section_header("About"))
 
         lbl = Gtk.Label(
-            label=f"DayZ Linux Launcher Version: {APP_VERSION}\n\n"
+            label=f"DayZ Linux Launcher Version: {display_version(APP_VERSION)}\n\n"
                   "Unofficial Community Launcher.\n"
                   "Not Affiliated With Bohemia Interactive."
         )

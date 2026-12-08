@@ -90,7 +90,25 @@ def test_no_independent_version_literal_in_sidebar():
 def test_settings_about_uses_the_same_version_source():
     source = (SRC / "settings_ui.py").read_text(encoding="utf-8")
     assert "from .config import IMAGES_DIR, APP_VERSION, RELEASES_URL" in source
-    assert "Version: {APP_VERSION}" in source
+    assert "Version: {display_version(APP_VERSION)}" in source
+
+
+@pytest.mark.parametrize(
+    ("raw", "shown"),
+    [
+        ("v0.6.0-rc1", "v0.6.0-RC1"),
+        ("v0.6.0-rc-2", "v0.6.0-RC-2"),
+        ("v0.6.0-rc", "v0.6.0-RC"),
+        ("v0.6.0-beta", "v0.6.0-beta"),
+        ("v0.6.0", "v0.6.0"),
+    ],
+)
+def test_display_version_capitalises_rc(raw, shown):
+    assert config.display_version(raw) == shown
+
+
+def test_about_page_shows_rc_in_capitals():
+    assert config.display_version() == "v0.6.0-RC1"
 
 
 def test_package_versions_match_app_version():

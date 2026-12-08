@@ -1,5 +1,6 @@
 # config.py
 import os
+import re
 
 APP_ID = "com.bdingle.dzll"
 
@@ -7,6 +8,14 @@ APP_ID = "com.bdingle.dzll"
 # VERSION / UPDATES
 # ----------------------------
 APP_VERSION = "v0.6.0-rc1"
+
+
+def display_version(version=None) -> str:
+    """A version as users read it: an rc stage in capitals (``v0.6.0-rc1`` ->
+    ``v0.6.0-RC1``). Display only; parsing and logs keep the raw tag."""
+    raw = str(APP_VERSION if version is None else version)
+    return re.sub(r"-rc(?=[-.]?\d|$)", "-RC", raw, flags=re.IGNORECASE)
+
 RELEASES_URL = "https://github.com/Berry-Dingle/DayZ-Linux-Launcher/releases"
 # The release list includes pre-releases ("releases/latest" ignores them).
 GITHUB_RELEASES_API = "https://api.github.com/repos/Berry-Dingle/DayZ-Linux-Launcher/releases?per_page=20"
