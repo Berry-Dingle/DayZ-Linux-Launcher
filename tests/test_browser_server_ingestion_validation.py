@@ -1153,7 +1153,7 @@ def test_server_mod_cache_publication_generation_shutdown_and_unchanged(tmp_path
 
 def test_server_mod_cache_provisional_failed_final_and_manual_refresh(tmp_path, monkeypatch):
     path = tmp_path / "server_mods_v1.json"
-    monkeypatch.setattr(window.GLib, "idle_add", lambda callback, *args: callback(*args) or 1)
+    monkeypatch.setattr(window.GLib, "idle_add", lambda callback, *args, **_kwargs: callback(*args) or 1)
     monkeypatch.setattr(window.GLib, "timeout_add_seconds", lambda _delay, callback, *args: callback(*args) or 1)
     class ImmediateExecutor:
         def submit(self, fn, *args, **kwargs):

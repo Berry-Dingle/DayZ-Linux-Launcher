@@ -188,6 +188,37 @@ def test_window_reports_failed_manual_server_list_update(isolated_window_state, 
         _close_window(app, win)
 
 
+def test_server_database_results_are_not_starved_by_the_updating_spinner(isolated_window_state, monkeypatch):
+    # The updating spinner redraws at a higher priority than idle callbacks.
+    # On a slow renderer a redraw is always due, so the worker's result must
+    # come back at default priority or it never runs.
+    monkeypatch.setattr(window_module, "fetch_db_overwrite_local", lambda: False)
+    priorities = []
+    real_idle_add = window_module.GLib.idle_add
+
+    def recording_idle_add(fn, *args, **kwargs):
+        if getattr(fn, "__name__", "") in ("finish", "finish_startup"):
+            priorities.append((fn.__name__, kwargs.get("priority", GLib.PRIORITY_DEFAULT_IDLE)))
+        return real_idle_add(fn, *args, **kwargs)
+
+    monkeypatch.setattr(window_module.GLib, "idle_add", recording_idle_add)
+    app = _new_app()
+    win = window_module.DZLLWindow(app)
+    try:
+        win.present()
+        _settle(1.0)
+        win._complete_startup_presentation()
+        win.restart_learning_notice_ui.hide()
+        win._manual_update_server_database()
+        deadline = time.time() + 5
+        while time.time() < deadline and not any(name == "finish" for name, _ in priorities):
+            _settle(0.05)
+        assert ("finish", GLib.PRIORITY_DEFAULT) in priorities
+        assert all(priority == GLib.PRIORITY_DEFAULT for _name, priority in priorities)
+    finally:
+        _close_window(app, win)
+
+
 def test_window_reports_settings_save_failure_once(isolated_window_state, monkeypatch):
     monkeypatch.setattr(settings, "_save_failure_reported", False)
     app = _new_app()

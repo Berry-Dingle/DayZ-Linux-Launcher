@@ -5882,7 +5882,7 @@ class DZLLWindow(Gtk.ApplicationWindow):
                         log_startup_phase(self._startup_perf_origin_ns, "db_worker_read_cached", read_start_ns,
                                           rows=len(rows))
                     DZLLWindow._refresh_restart_seed_snapshot(self)
-                    GLib.idle_add(finish_startup, rows, False, None)
+                    GLib.idle_add(finish_startup, rows, False, None, priority=GLib.PRIORITY_DEFAULT)
                     return
 
                 read_start_ns = time.monotonic_ns() if PERF_LOG_ENABLED else 0
@@ -5892,9 +5892,9 @@ class DZLLWindow(Gtk.ApplicationWindow):
                                       rows=len(rows))
                 DZLLWindow._refresh_restart_seed_snapshot(self)
 
-                GLib.idle_add(finish_startup, rows, ok, None)
+                GLib.idle_add(finish_startup, rows, ok, None, priority=GLib.PRIORITY_DEFAULT)
             except Exception as e:
-                GLib.idle_add(finish_startup, [], False, e)
+                GLib.idle_add(finish_startup, [], False, e, priority=GLib.PRIORITY_DEFAULT)
             finally:
                 if PERF_LOG_ENABLED:
                     log_startup_phase(self._startup_perf_origin_ns, "db_worker_total", worker_start_ns)
@@ -5955,19 +5955,22 @@ class DZLLWindow(Gtk.ApplicationWindow):
             self._server_db_update_inflight = False
             return False
 
+        # Results come back at default priority, not idle priority: while the
+        # updating spinner animates on a slow software renderer, a redraw is
+        # always due and idle callbacks would never run.
         def worker():
             try:
                 ok = fetch_db_overwrite_local()
                 if not ok:
-                    GLib.idle_add(finish, [], False, None)
+                    GLib.idle_add(finish, [], False, None, priority=GLib.PRIORITY_DEFAULT)
                     return
 
                 rows = read_servers_from_db()
                 DZLLWindow._refresh_restart_seed_snapshot(self)
 
-                GLib.idle_add(finish, rows, ok, None)
+                GLib.idle_add(finish, rows, ok, None, priority=GLib.PRIORITY_DEFAULT)
             except Exception as e:
-                GLib.idle_add(finish, [], False, e)
+                GLib.idle_add(finish, [], False, e, priority=GLib.PRIORITY_DEFAULT)
 
         self._db_executor.submit(worker)
 
