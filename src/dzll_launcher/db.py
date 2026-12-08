@@ -142,6 +142,10 @@ def read_servers_from_db() -> list:
         official_column = "official" if "official" in columns else "NULL AS official"
         night_column = "nightTimeWarp" if "nightTimeWarp" in columns else "NULL AS nightTimeWarp"
         unresolved_column = "mods_unresolved" if "mods_unresolved" in columns else "NULL AS mods_unresolved"
+        # Optional location columns (Forge, MaxMind GeoLite2): real ping estimates.
+        geo_columns = ", ".join(
+            name if name in columns else f"NULL AS {name}" for name in ("city", "asn", "asn_org")
+        )
         cur.execute(f"""
             SELECT
                 ip, gport, qport,
@@ -152,7 +156,8 @@ def read_servers_from_db() -> list:
                 timeWarp, {night_column}, time,
                 country, ping, bm_rank,
                 {official_column},
-                {unresolved_column}
+                {unresolved_column},
+                {geo_columns}
             FROM servers
             ORDER BY players DESC, ping ASC
         """)

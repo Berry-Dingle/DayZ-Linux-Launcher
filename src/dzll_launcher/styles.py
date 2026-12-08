@@ -1439,6 +1439,27 @@ def get_app_css(
           min-height: 38px;
         }}
 
+        /* Real ping: the circled ? (hover popup) after the PING title. Listed
+           for every button state, so the header's state rules (which square
+           off title labels with border-radius: 0) never win over it. */
+        .dzll-app-root columnview.dzll-column-view > header > button > box.horizontal > label.dzll-column-help,
+        .dzll-app-root columnview.dzll-column-view > header > button:hover > box.horizontal > label.dzll-column-help,
+        .dzll-app-root columnview.dzll-column-view > header > button:active > box.horizontal > label.dzll-column-help,
+        .dzll-app-root columnview.dzll-column-view > header > button:checked > box.horizontal > label.dzll-column-help,
+        .dzll-app-root columnview.dzll-column-view > header > button:focus > box.horizontal > label.dzll-column-help,
+        .dzll-app-root columnview.dzll-column-view > header > button:focus-visible > box.horizontal > label.dzll-column-help {{
+          color: @dzll_mod_focus;
+          font-size: 0.55em;
+          font-weight: bold;
+          border: 1px solid @dzll_mod_focus;
+          border-radius: 999px;
+          min-width: 10px;
+          min-height: 10px;
+          /* The ? glyph sits slightly left and low; nudge it to the centre. */
+          padding: 0 0 1px 1px;
+          margin-left: 4px;
+        }}
+
         .dzll-platform-ubuntu columnview.dzll-column-view > header > button:nth-child(-n+7),
         .dzll-platform-ubuntu columnview.dzll-column-view > header > button:nth-child(-n+7):hover,
         .dzll-platform-ubuntu columnview.dzll-column-view > header > button:nth-child(-n+7):active,

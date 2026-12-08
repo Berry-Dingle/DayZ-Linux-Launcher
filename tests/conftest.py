@@ -92,3 +92,18 @@ def pytest_sessionfinish(session, exitstatus):
         session.exitstatus = 1
         for message in _violations:
             print(message, file=sys.stderr)
+
+
+import pytest  # noqa: E402  (after the profile boundary above)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_icmp(monkeypatch):
+    """Tests never send real ICMP: real ping turns itself off as if unavailable.
+
+    Tests that exercise real ping inject their own prober.
+    """
+    from dzll_launcher import real_ping
+
+    monkeypatch.setattr(real_ping.IcmpProber, "available", lambda self: False)
+    monkeypatch.setattr(real_ping.IcmpProber, "ping", lambda self, ip, timeout=1.0: None)

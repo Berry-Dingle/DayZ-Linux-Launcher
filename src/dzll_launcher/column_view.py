@@ -426,6 +426,48 @@ def refresh_column_view_sort_indicators(view: Gtk.ColumnView, sort_key: str, sor
             pass
 
 
+PING_HELP_TEXT = (
+    "DZLL measures how long it takes to reach each server's network, so the "
+    "ping shown reflects how the server will actually play. Other server lists "
+    "may show lower numbers for some servers because they measure differently."
+)
+
+
+def _attach_ping_help(button) -> bool:
+    """A small circled ? after the PING title, with a hover popup (tooltip).
+
+    It is a separate label after the title label, so the title lookups and the
+    sort arrows, which use the first label, are unaffected.
+    """
+    if getattr(button, "_dzll_ping_help", None) is not None:
+        return True
+    title_label = _find_first_descendant(button, lambda widget: isinstance(widget, Gtk.Label))
+    if title_label is None:
+        return False
+    parent = title_label.get_parent()
+    if parent is None or not hasattr(parent, "append"):
+        return False
+    help_label = Gtk.Label(label="?")  # the circle is CSS (.dzll-column-help)
+    help_label.add_css_class("dzll-column-help")
+    help_label.set_tooltip_text(PING_HELP_TEXT)
+    help_label.set_valign(Gtk.Align.CENTER)
+    try:
+        # Both labels expand and hug the middle, so the pair stays centred.
+        title_label.set_hexpand(True)
+        title_label.set_halign(Gtk.Align.END)
+        title_label.set_xalign(1.0)
+        help_label.set_hexpand(True)
+        help_label.set_halign(Gtk.Align.START)
+        help_label.set_xalign(0.5)  # centre the ? inside its circle
+        help_label.set_yalign(0.5)
+        help_label.set_justify(Gtk.Justification.CENTER)
+        parent.append(help_label)
+    except Exception:
+        return False
+    button._dzll_ping_help = help_label
+    return True
+
+
 def _normalize_column_title_button(button, column_index: int, *, is_last: bool) -> None:
     _add_css_classes(button, "dzll-column-title-flat")
     if is_last:
@@ -454,6 +496,8 @@ def _normalize_column_title_button(button, column_index: int, *, is_last: bool) 
     label = _find_first_descendant(button, lambda widget: isinstance(widget, Gtk.Label))
     if label is not None:
         _set_header_label_alignment(label, column_index)
+    if _column_header_title_for_button(button) == "PING":
+        _attach_ping_help(button)
 
 
 def _normalize_column_view_header(view: Gtk.ColumnView) -> None:

@@ -108,6 +108,7 @@ from .storage import (
 )
 from .launcher_user_config import set_launcher_shutdown_mode
 from .db import fetch_db_overwrite_local, read_restart_seed_snapshot, read_servers_from_db
+from .real_ping_controller import RealPingController
 from .restart_seed import EMPTY_SNAPSHOT as EMPTY_RESTART_SEED_SNAPSHOT
 from .restart_seed import (
     SEED_WARNING_LEAD_SECONDS,
@@ -821,6 +822,11 @@ class DZLLWindow(Gtk.ApplicationWindow):
         self._refresh_rl = {}
         self._obj_by_key = {}
         self._server_companion_rows_loaded = False
+        try:
+            self._real_ping = DZLLWindow._build_real_ping_controller(self)
+        except Exception as error:  # real ping is optional; DZLL works without it
+            print(f"[REAL-PING] disabled: {error}", flush=True)
+            self._real_ping = None
 
         self._executor = ThreadPoolExecutor(max_workers=MAX_WORKERS)
         self._db_executor = ThreadPoolExecutor(max_workers=1)
@@ -2584,6 +2590,12 @@ class DZLLWindow(Gtk.ApplicationWindow):
         if getattr(self, "_shutdown_cleanup_done", False):
             return
         self._shutdown_cleanup_done = True
+        real_ping = getattr(self, "_real_ping", None)
+        if real_ping is not None:
+            try:
+                real_ping.shutdown()
+            except Exception:
+                pass
         save_failure_handler = getattr(self, "_settings_save_failure_handler", None)
         if save_failure_handler is not None:
             settings_module.clear_save_failure_handler(save_failure_handler)
@@ -6339,6 +6351,7 @@ class DZLLWindow(Gtk.ApplicationWindow):
             ping_db = int(dbrow.get("ping")) if dbrow.get("ping") is not None else -1
         except Exception:
             ping_db = -1
+        ping_db = DZLLWindow._real_ping_register_row(self, k, ip, country, dbrow, ping_db)
         try:
             bm_rank = int(dbrow.get("bm_rank")) if dbrow.get("bm_rank") is not None else 999999999
         except Exception:
@@ -6987,6 +7000,7 @@ class DZLLWindow(Gtk.ApplicationWindow):
                 ping_db = int(dbrow.get("ping")) if dbrow.get("ping") is not None else -1
             except Exception:
                 ping_db = -1
+            ping_db = DZLLWindow._real_ping_register_row(self, k, ip, country, dbrow, ping_db)
             try:
                 bm_rank = int(dbrow.get("bm_rank")) if dbrow.get("bm_rank") is not None else 999999999
             except Exception:
@@ -8155,6 +8169,7 @@ class DZLLWindow(Gtk.ApplicationWindow):
         self._suggestion_sweep_complete = True
         DZLLWindow._end_startup_sweep_progress(self)
         DZLLWindow._log_a2s_sweep_terminal(self, "exhausted", generation)
+        DZLLWindow._real_ping_start_startup_check(self)
         if PERF_LOG_ENABLED and getattr(self, "_startup_perf_sweep_logged_generation", 0) != generation:
             self._startup_perf_sweep_logged_generation = generation
             _log_startup_apply_phase(
@@ -8422,6 +8437,7 @@ class DZLLWindow(Gtk.ApplicationWindow):
         target_keys = {k for k, _ip, _qport in candidates}
         self._browser_live_target_keys = set(target_keys)
         self._browser_live_inflight = True
+        DZLLWindow._real_ping_visible_tick(self, [k for k, _ip, _qport in visible_candidates])
         for k in target_keys:
             self._browser_live_last_refresh[k] = now
 
@@ -8561,7 +8577,7 @@ class DZLLWindow(Gtk.ApplicationWindow):
                 obj = self._obj_by_key.get(k)
                 if obj is not None and adjusted.get("ok") and "ping_ms" in adjusted:
                     try:
-                        current_ping = int(getattr(obj, "ping", -1))
+                        current_ping = DZLLWindow._real_ping_last_raw(self, k, obj)
                         new_ping = int(adjusted.get("ping_ms", -1))
                         if current_ping >= 0 and new_ping >= 0:
                             if abs(new_ping - current_ping) < int(BROWSER_LIVE_PING_DAMPEN_MS):
@@ -8828,7 +8844,7 @@ class DZLLWindow(Gtk.ApplicationWindow):
             except Exception:
                 pass
 
-            ping_ms = int(info.get("ping_ms", 0) or 0)
+            ping_ms = DZLLWindow._real_ping_effective(self, k, int(info.get("ping_ms", 0) or 0))
             players = int(info.get("players", obj.players) or 0)
             maxp = int(info.get("max_players", obj.max_players) or 0)
             t = (info.get("time") or "").strip()
@@ -9655,6 +9671,82 @@ class DZLLWindow(Gtk.ApplicationWindow):
                 ctx["action"] = f"sort:{key}"
             self._set_sort(key, timing_ctx=ctx)
             self._filter_timing.log(ctx)
+
+    # ----------------------------
+    # Real ping (real_ping.py, real_ping_controller.py)
+    # ----------------------------
+    def _build_real_ping_controller(self):
+        from . import storage as storage_module  # tests patch storage.CACHE_DIR
+
+        return RealPingController(
+            storage_module.CACHE_DIR,
+            get_obj=lambda k: self._obj_by_key.get(k),
+            write_ping=lambda obj, k, ms: DZLLWindow._real_ping_write(self, obj, k, ms),
+            idle_add=GLib.idle_add,
+            on_startup_check_done=lambda: DZLLWindow._real_ping_startup_check_done(self),
+            log=lambda msg: print(msg, flush=True),
+        )
+
+    def _real_ping_register_row(self, k, ip, country, dbrow, ping_db):
+        controller = getattr(self, "_real_ping", None)
+        if controller is None:
+            return ping_db
+        try:
+            controller.register_row(k, ip, country, dbrow.get("city"), dbrow.get("asn"))
+            return controller.initial_ping(ip, ping_db)
+        except Exception:
+            return ping_db
+
+    def _real_ping_effective(self, k, ping_ms):
+        controller = getattr(self, "_real_ping", None)
+        if controller is None:
+            return ping_ms
+        try:
+            return int(controller.effective(k, ping_ms))
+        except Exception:
+            return ping_ms
+
+    def _real_ping_last_raw(self, k, obj):
+        controller = getattr(self, "_real_ping", None)
+        if controller is not None:
+            raw = controller.last_raw(k)
+            if raw is not None:
+                return int(raw)
+        return int(getattr(obj, "ping", -1))
+
+    def _real_ping_visible_tick(self, keys):
+        controller = getattr(self, "_real_ping", None)
+        if controller is None:
+            return
+        try:
+            controller.visible_tick(keys)
+        except Exception:
+            pass
+
+    def _real_ping_start_startup_check(self):
+        controller = getattr(self, "_real_ping", None)
+        if controller is None:
+            return
+        try:
+            controller.start_startup_check()
+        except Exception:
+            pass
+
+    def _real_ping_write(self, obj, k, ms):
+        """Write a corrected ping to a row, the way a live result would."""
+        if int(getattr(obj, "ping", -1)) == int(ms):
+            return
+        obj.ping = int(ms)
+        self._update_row_sort_ping(obj)
+        cut = int(getattr(self, "_ping_cutoff_ms", 250) or 250)
+        self.live.setdefault(k, {})["hide_high_ping"] = (int(ms) > cut)
+
+    def _real_ping_startup_check_done(self):
+        """Re-sort by ping once (still ascending), unless the user has sorted."""
+        if self._sort_changed_by_user or self.sort_key != "ping" or not self.sort_asc:
+            return
+        self.sort_asc = False  # _set_sort toggles the direction for the same key
+        self._set_sort("ping", user_initiated=False)
 
     def _auto_sort_lowest_ping_after_startup(self):
         if self._sort_changed_by_user or self.sort_key != "ping" or self.sort_asc:
