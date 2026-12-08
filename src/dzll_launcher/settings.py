@@ -56,6 +56,7 @@ DEFAULTS: Dict[str, Any] = {
     # Launch
     "steam_install_type": "auto",  # legacy: auto | native
     "skip_dayz_launcher": True,
+    "close_dzll_on_launch": False,
     "start_steam_on_join": False,
     "no_splash": True,
     "windowed_mode": False,

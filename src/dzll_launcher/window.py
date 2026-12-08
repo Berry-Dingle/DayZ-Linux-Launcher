@@ -5625,6 +5625,32 @@ class DZLLWindow(Gtk.ApplicationWindow):
             return "a Server Companion import or delete is running"
         return ""
 
+    _CLOSE_ON_LAUNCH_MAX_TRIES = 10
+
+    def _close_dzll_after_dayz_launch(self, attempt_id: int, tries: int = 0) -> bool:
+        """"Close DZLL on Launch": quit once DayZ is detected for a Join.
+
+        Waits (up to ~10 s) while work that must not be cut off is running,
+        using the same checks as an update install; otherwise stays open."""
+        if bool(getattr(self, "_shutdown_cleanup_done", False)):
+            return False
+        if not bool(self.settings.get("close_dzll_on_launch", False)):
+            return False
+        blocker = self.update_install_blocker()
+        if blocker:
+            if tries + 1 < self._CLOSE_ON_LAUNCH_MAX_TRIES:
+                GLib.timeout_add(1000, self._close_dzll_after_dayz_launch, attempt_id, tries + 1)
+            else:
+                logger.info("Close DZLL on Launch skipped: %s", blocker)
+                self._join_log(attempt_id, "close DZLL on launch skipped", reason=blocker)
+            return False
+        logger.info("Close DZLL on Launch: DayZ is running, closing DZLL")
+        self._join_log(attempt_id, "closing DZLL on launch")
+        app = self.get_application()
+        if app is not None:
+            app.quit()
+        return False
+
     def begin_update_install(self, session) -> bool:
         """Close DZLL; the approved install (``update_install.ApprovalSession``)
         runs once shutdown is complete."""
@@ -10879,6 +10905,14 @@ class DZLLWindow(Gtk.ApplicationWindow):
                 self._join_log(attempt_id, "pending Join state consumed")
                 self._pending_join_attempt_id = 0
                 self._cleanup_join_attempt(attempt_id, "DayZ detected", clear_pending=False)
+                # Queued after the last-played, Direct Connect and Companion
+                # callbacks above, so they run before DZLL closes.
+                try:
+                    if bool((getattr(self, "settings", None) or {}).get("close_dzll_on_launch", False)):
+                        self._join_log(attempt_id, "close DZLL on launch scheduled")
+                        GLib.idle_add(self._close_dzll_after_dayz_launch, attempt_id, 0)
+                except Exception:
+                    logger.exception("Could not schedule Close DZLL on Launch")
 
             # Starting a watcher creates only provisional authority.  A watcher
             # becomes the Discord owner only after it has actually detected DayZ.

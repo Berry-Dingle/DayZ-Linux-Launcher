@@ -1550,6 +1550,13 @@ class SettingsUI:
         box.append(hr())
 
         box.append(self._settings_row_switch(
+            "Close DZLL on Launch",
+            "close_dzll_on_launch",
+            default=False,
+            tooltip="Close DZLL automatically once DayZ has started after a Join.",
+        ))
+
+        box.append(self._settings_row_switch(
             "Start Steam Automatically on Join",
             "start_steam_on_join",
             default=False,
