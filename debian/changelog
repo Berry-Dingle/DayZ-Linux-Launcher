@@ -1,9 +1,9 @@
-dzll-launcher (0.6.0~b0-1) UNRELEASED; urgency=medium
+dzll-launcher (0.6.0~rc1-1) UNRELEASED; urgency=medium
 
   * Development version. Placeholder; rewrite with the release notes at
     release prep.
 
- -- Berry Dingle <dzll-launcher@tutamail.com>  Tue, 01 Dec 2026 00:00:00 +0000
+ -- Berry Dingle <dzll-launcher@tutamail.com>  Tue, 08 Dec 2026 00:00:00 +0000
 
 dzll-launcher (0.5.0~b0-1) noble; urgency=medium
 

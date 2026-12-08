@@ -138,7 +138,8 @@ SIDEBAR_FILTER_TOGGLE_SETTINGS = (
 
 
 def format_sidebar_version_text(app_version=None) -> str:
-    """Return the sidebar version label, e.g. ``vX.Y.Z-beta`` -> ``DZLL - vX.Y.Z Beta``.
+    """Return the sidebar version label, e.g. ``vX.Y.Z-beta`` -> ``DZLL - vX.Y.Z Beta``
+    and ``vX.Y.Z-rc1`` -> ``DZLL - vX.Y.Z RC1``.
 
     The version is read from ``config.APP_VERSION`` (the same value shown in
     Settings > About), so it follows each release bump automatically.
@@ -153,7 +154,10 @@ def format_sidebar_version_text(app_version=None) -> str:
     text = f"DZLL - {base}"
     stage_words = stage.replace("-", " ").split()
     if stage_words:
-        text += " " + " ".join(word[:1].upper() + word[1:] for word in stage_words)
+        text += " " + " ".join(
+            word.upper() if word.lower().startswith("rc") else word[:1].upper() + word[1:]
+            for word in stage_words
+        )
     return text
 
 

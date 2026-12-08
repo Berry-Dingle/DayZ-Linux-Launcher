@@ -30,16 +30,16 @@ optdepends=(
 )
 # Native Steam is a runtime prerequisite, not a package dependency.
 # Flatpak Steam is unsupported.
-source=("$url/archive/refs/tags/v0.6.0-beta.tar.gz")
-sha256sums=('REPLACE_WITH_V0_6_0_BETA_TAG_ARCHIVE_SHA256')
+source=("$url/archive/refs/tags/v0.6.0-rc1.tar.gz")
+sha256sums=('REPLACE_WITH_V0_6_0_RC1_TAG_ARCHIVE_SHA256')
 
 build() {
-  cd "DayZ-Linux-Launcher-0.6.0-beta"
+  cd "DayZ-Linux-Launcher-0.6.0-rc1"
   python -m build --wheel --no-isolation
 }
 
 package() {
-  cd "DayZ-Linux-Launcher-0.6.0-beta"
+  cd "DayZ-Linux-Launcher-0.6.0-rc1"
 
   python -m installer --destdir="$pkgdir" dist/*.whl
 

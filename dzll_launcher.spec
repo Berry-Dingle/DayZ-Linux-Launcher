@@ -1,11 +1,11 @@
 Name:           dzll_launcher
 Version:        0.6.0
-Release:        0.beta%{?dist}
+Release:        0.rc1%{?dist}
 Summary:        DZLL is a native Linux launcher for DayZ with Steam Client Workshop/UGC mod preparation
 
 License:        LicenseRef-DZLL-Community-Source-1.0 AND LicenseRef-Valve-Steamworks-SDK-Access-Agreement
 URL:            https://dzllauncher.uk/
-Source0:        %{name}-0.6.0b0.tar.gz
+Source0:        %{name}-0.6.0rc1.tar.gz
 
 BuildArch:      x86_64
 ExclusiveArch:  x86_64
@@ -41,7 +41,7 @@ preparation. Native Steam is required;
 Flatpak Steam is unsupported.
 
 %prep
-%autosetup -n %{name}-0.6.0b0
+%autosetup -n %{name}-0.6.0rc1
 
 %build
 %pyproject_wheel
@@ -76,7 +76,7 @@ install -Dm644 src/dzll_launcher/native/linux_x86_64/NOTICE %{buildroot}%{_licen
 PYTHONPATH=%{buildroot}%{python3_sitelib} %{python3} -c "import dzll_launcher"
 
 %changelog
-* Tue Dec 01 2026 Berry Dingle <dzll-launcher@tutamail.com> - 0.6.0-0.beta
+* Tue Dec 08 2026 Berry Dingle <dzll-launcher@tutamail.com> - 0.6.0-0.rc1
 - Development version (placeholder; rewrite at release prep)
 
 * Tue Nov 17 2026 Berry Dingle <dzll-launcher@tutamail.com> - 0.5.0-0.beta

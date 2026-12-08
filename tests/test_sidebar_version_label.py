@@ -43,9 +43,9 @@ def gtk_display():
 
 
 def _version_parts(app_version):
-    match = re.fullmatch(r"v(\d+\.\d+\.\d+)(?:-([a-z]+))?", app_version)
+    match = re.fullmatch(r"v(\d+\.\d+\.\d+)(?:-([a-z]+)(\d*))?", app_version)
     assert match, f"unexpected APP_VERSION shape: {app_version!r}"
-    return match.group(1), match.group(2)
+    return match.group(1), match.group(2), match.group(3) or ""
 
 
 @pytest.mark.parametrize(
@@ -53,7 +53,8 @@ def _version_parts(app_version):
     [
         ("v0.4.2-beta", "DZLL - v0.4.2 Beta"),
         ("v0.4.3-beta", "DZLL - v0.4.3 Beta"),
-        ("v0.5.0-rc-2", "DZLL - v0.5.0 Rc 2"),
+        ("v0.5.0-rc-2", "DZLL - v0.5.0 RC 2"),
+        ("v0.6.0-rc1", "DZLL - v0.6.0 RC1"),
         ("v1.0.0", "DZLL - v1.0.0"),
         ("1.2.3-beta", "DZLL - v1.2.3 Beta"),
         ("  v0.4.2-beta  ", "DZLL - v0.4.2 Beta"),
@@ -72,8 +73,8 @@ def test_default_label_reads_config_app_version():
 
 
 def test_current_release_label():
-    assert config.APP_VERSION == "v0.6.0-beta"
-    assert sidebar_ui.format_sidebar_version_text() == "DZLL - v0.6.0 Beta"
+    assert config.APP_VERSION == "v0.6.0-rc1"
+    assert sidebar_ui.format_sidebar_version_text() == "DZLL - v0.6.0 RC1"
 
 
 def test_label_follows_a_version_bump(monkeypatch):
@@ -93,8 +94,10 @@ def test_settings_about_uses_the_same_version_source():
 
 
 def test_package_versions_match_app_version():
-    release, stage = _version_parts(config.APP_VERSION)
-    py_stage = {"beta": "b0", "alpha": "a0", "rc": "rc0", None: ""}[stage]
+    release, stage, number = _version_parts(config.APP_VERSION)
+    py_stage = {"beta": "b", "alpha": "a", "rc": "rc", None: ""}[stage]
+    if stage:
+        py_stage += number or "0"
 
     pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     assert re.search(rf'^version = "{re.escape(release + py_stage)}"$', pyproject, re.M)
@@ -106,7 +109,7 @@ def test_package_versions_match_app_version():
     spec = (ROOT / "dzll_launcher.spec").read_text(encoding="utf-8")
     assert re.search(rf"^Version:\s+{re.escape(release)}$", spec, re.M)
     if stage:
-        assert re.search(rf"^Release:\s+0\.{stage}%\{{\?dist\}}$", spec, re.M)
+        assert re.search(rf"^Release:\s+0\.{stage}{number}%\{{\?dist\}}$", spec, re.M)
     assert f"-{release}{py_stage}.tar.gz" in spec
 
     pkgbuild = (ROOT / "packaging" / "arch" / "PKGBUILD.template").read_text(encoding="utf-8")
@@ -118,7 +121,7 @@ def test_version_label_is_centred_beneath_disclaimer(gtk_display):
     frame = sidebar_ui.build_sidebar(host, include_toolbar=False)
 
     label = host.sidebar_version_label
-    assert label.get_text() == "DZLL - v0.6.0 Beta"
+    assert label.get_text() == "DZLL - v0.6.0 RC1"
     assert label.get_halign() == Gtk.Align.CENTER
     assert label.get_xalign() == pytest.approx(0.5)
     assert label.has_css_class("sidebar-version")

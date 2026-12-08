@@ -6,7 +6,7 @@ APP_ID = "com.bdingle.dzll"
 # ----------------------------
 # VERSION / UPDATES
 # ----------------------------
-APP_VERSION = "v0.6.0-beta"
+APP_VERSION = "v0.6.0-rc1"
 RELEASES_URL = "https://github.com/Berry-Dingle/DayZ-Linux-Launcher/releases"
 # The release list includes pre-releases ("releases/latest" ignores them).
 GITHUB_RELEASES_API = "https://api.github.com/repos/Berry-Dingle/DayZ-Linux-Launcher/releases?per_page=20"
