@@ -327,12 +327,26 @@ def test_names_are_only_cut_in_cut_mode_and_never_below_the_short_name(gtk_displ
 
 
 def test_three_long_names_use_medium_names_not_short(gtk_display):
+    """The row takes the first form that fits the installed font's widths.
+
+    With the usual UI fonts (Noto Sans, Adwaita Sans, Ubuntu Sans) the medium
+    names fit; a wider font (DejaVu Sans) falls back to cut names. Either
+    way the row never drops to short names while a cut still fits.
+    """
     by_id = {r.id: r for r in REGIONS}
     area = _laid_out([by_id["europe"], by_id["north_america"], by_id["south_america"]])
-    modes = {chip.mode for chip in area.chips()}
-    assert modes <= {"full", "medium"}, modes
-    if modes == {"medium"}:
-        assert [c.visible_label().get_text() for c in area.chips()] == ["Europe", "N. America", "S. America"]
+    chips = area.chips()
+    avail = CHIP_AREA_WIDTH - region_filter_ui.CHIP_SPACING * (len(chips) - 1)
+    modes = {chip.mode for chip in chips}
+    if sum(c.full_width() for c in chips) <= avail:
+        assert modes == {"full"}, modes
+    elif sum(c.medium_width() for c in chips) <= avail:
+        assert modes == {"medium"}, modes
+        assert [c.visible_label().get_text() for c in chips] == ["Europe", "N. America", "S. America"]
+    elif sum(c.ellipsis_width() for c in chips) <= avail:
+        assert modes == {"cut"}, modes
+    else:
+        assert modes == {"short"}, modes
     area.run_dispose()
 
 
